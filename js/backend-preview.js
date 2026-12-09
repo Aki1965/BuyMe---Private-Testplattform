@@ -1,4 +1,6 @@
 import {createClient} from '@supabase/supabase-js';
+import {fetchLiveCatalog,renderLiveCatalog} from './live-catalog.js';
+import {createOfferWorkspace} from './backend-offers.js';
 
 const endpoint = '/.netlify/functions/backend-profile';
 const element = id => document.getElementById(id);
@@ -7,7 +9,7 @@ const profile = element('preview-profile');
 const errorBox = element('preview-error');
 const connection = element('connection');
 const logout = element('preview-logout');
-let client;
+let client, workspace, config;
 
 const authMessage = {
   invalid_credentials: 'E-Mail-Adresse oder Passwort ist nicht korrekt.',
@@ -33,28 +35,21 @@ async function provisionAndRead(session) {
   element('profile-email').textContent = session.user.email || '';
   login.hidden = true;
   profile.hidden = false;
+  await workspace.open(session.user.email || '');
 }
 
-async function loadOffer(offerId) {
+async function loadOffers() {
   try {
-    const {data, error} = await client.from('bm_catalog_offers')
-      .select('title,seller_name,display_price').eq('offer_id', offerId).maybeSingle();
-    if (error) throw error;
-    if (!data) {
-      element('catalog-status').textContent = 'Derzeit ist kein Testangebot in Supabase veröffentlicht.';
-      return;
-    }
-    element('offer-title').textContent = data.title;
-    element('offer-seller').textContent = data.seller_name;
-    element('offer-price').textContent = data.display_price;
+    const offers = await fetchLiveCatalog(config);
+    renderLiveCatalog(element('catalog-offers'),offers);
     element('catalog-status').textContent = '';
-    element('catalog-offer').hidden = false;
   } catch {
-    element('catalog-status').textContent = 'Das Testangebot konnte nicht geladen werden.';
+    element('catalog-status').textContent = 'Die Testangebote konnten nicht geladen werden.';
   }
 }
 
 function showLogin() {
+  workspace?.close();
   profile.hidden = true;
   login.hidden = false;
   element('profile-name').textContent = '';
@@ -110,13 +105,15 @@ logout.addEventListener('click', async () => {
 try {
   const response = await fetch(endpoint, {cache: 'no-store'});
   if (!response.ok) throw Error('Diese Seite ist in der Netlify-Testvorschau verfügbar.');
-  const {supabaseUrl, publishableKey, offerId} = await response.json();
+  config = await response.json();
+  const {supabaseUrl, publishableKey} = config;
   client = createClient(supabaseUrl, publishableKey, {auth: {
     flowType: 'pkce', persistSession: true, storage: sessionStorage,
     storageKey: 'buyme-test-account-auth', detectSessionInUrl: false
   }});
   connection.textContent = 'Verbunden mit Supabase · BuyMe Test';
-  void loadOffer(offerId);
+  workspace = createOfferWorkspace(element('offer-workspace'),client,loadOffers);
+  void loadOffers();
   const {data, error} = await client.auth.getSession();
   if (error) showLogin();
   else await reconnect(data.session);
