@@ -1,4 +1,5 @@
 import {event} from './model.js';
+import {shipmentLine} from './shipping.js';
 
 const invoice = (id, title, issuer, recipient, date, reference, lines) => ({
   id, title, issuer, recipient, date, reference, lines,
@@ -19,12 +20,15 @@ function purchaseInvoices(state, memberId) {
       const id = 'TEST-KAUF-' + order.id + '-' + sellerId;
       const recipient = [order.contact.name, order.contact.address,
         [order.contact.postalCode, order.contact.city].filter(Boolean).join(' '), order.contact.country].filter(Boolean).join('\n');
-      const original = {...invoice(id, 'Kaufrechnung', seller, recipient, order.created, order.id, items), orderId: order.id};
+      const shipments = (order.shipments || []).filter(shipment => shipment.providerId === sellerId);
+      const original = {...invoice(id, 'Kaufrechnung', seller, recipient, order.created, order.id,
+        [...items, ...shipments.map(shipmentLine)]), orderId: order.id};
       const corrections = items.filter(item => item.status === 'refunded').map(item => {
         const date = state.deals.find(deal => deal.id === item.dealId)?.events
           .find(entry => entry.title === 'Kaufpreis erstattet · Simulation')?.at;
+        const lines = [item, ...shipments.filter(shipment => shipment.refundDealId === item.dealId).map(shipmentLine)];
         return {...invoice('STORNO-' + id + '-' + item.dealId, 'Rechnungskorrektur', seller, recipient, date, id,
-          [{...item, unitCents: -item.unitCents, totalCents: -item.totalCents}]), orderId: order.id};
+          lines.map(line => ({...line, unitCents: -line.unitCents, totalCents: -line.totalCents}))), orderId: order.id};
       });
       return [original, ...corrections];
     });

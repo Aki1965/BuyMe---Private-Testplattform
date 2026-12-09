@@ -1,7 +1,17 @@
 import {categoryName} from './categories.js';
+const demoRates = sku => ({DE:0,...(sku==='TABLET'?{AT:690}:sku==='SCHUHE'?{AT:490}:{})});
 // Additive demo catalog migration. Existing offers, purchases and account data stay intact.
 export function upgradeCommerce(s){
- if(s.commerceVersion===1)return s;
+ if(s.commerceVersion===2)return s;
+ if(s.commerceVersion===1){
+  for(const offer of s.offers){
+   const purchase=offer.purchase;
+   if(purchase?.kind==='product'&&offer.id==='OF-SHOP-'+purchase.sku
+    &&purchase.shippingCents===0&&!purchase.shippingRates)purchase.shippingRates=demoRates(purchase.sku);
+  }
+  s.commerceVersion=2;
+  return s;
+ }
  const providers=[
   {id:'A-SHOP-MODE',name:'Stadtmode',description:'Schuhe und ausgewählte Mode für deinen Alltag. Fiktiver Anbieter im privaten Test.',art:'shop',email:'mode@example.test'},
   {id:'A-SHOP-TISCH',name:'Tischzeit',description:'Kulinarische Erlebnisse und Menüs für gemeinsame Abende. Fiktiver Anbieter im privaten Test.',art:'shop',email:'gastro@example.test'}
@@ -16,7 +26,7 @@ export function upgradeCommerce(s){
  ];
  for(const [sku,providerId,title,category,subcategory,unitCents,cashbackCents,art,kind,maxQty,variants,description,fulfilment] of examples){
   const id='OF-SHOP-'+sku;if(s.offers.some(o=>o.id===id))continue;
-  s.offers.unshift({id,providerId,title,category:categoryName(category),subcategory,cashback:cashbackCents/100,price:new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(unitCents/100)+' Gesamtpreis',description,conditions:'Bezahlte Bestellung, Bestätigung der Lieferung oder Leistung durch den Anbieter und kein Widerruf oder Rücktritt. Cashback wird nach separater Prüfung freigegeben.',budget:10000,region:'Deutschland',validUntil:'2027-12-31',status:'active',art,created:'2026-10-26T10:00:00Z',payoutDays:14,moderationNote:'Fiktives Kaufangebot für Warenkorb und Testzahlung.',purchase:{sku,kind,unitCents,maxQty,variants,fulfilment,shippingCents:0}});
+  s.offers.unshift({id,providerId,title,category:categoryName(category),subcategory,cashback:cashbackCents/100,price:new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'}).format(unitCents/100)+' Warenpreis',description,conditions:'Bezahlte Bestellung, Bestätigung der Lieferung oder Leistung durch den Anbieter und kein Widerruf oder Rücktritt. Cashback wird nach separater Prüfung freigegeben.',budget:10000,region:'Deutschland',validUntil:'2027-12-31',status:'active',art,created:'2026-10-26T10:00:00Z',payoutDays:14,moderationNote:'Fiktives Kaufangebot für Warenkorb und Testzahlung.',purchase:{sku,kind,unitCents,maxQty,variants,fulfilment,...(kind==='product'?{shippingRates:demoRates(sku)}:{})}});
  }
- s.carts=s.carts||{};s.orders=s.orders||[];s.commerceVersion=1;return s;
+ s.carts=s.carts||{};s.orders=s.orders||[];s.commerceVersion=2;return s;
 }

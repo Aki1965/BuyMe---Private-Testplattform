@@ -56,6 +56,9 @@ Weitere Informationen stehen direkt in der App unter **Testzugänge**. Neue fikt
 - Getrennte Cashbackprüfung, administrative Freigabe, Walletstatus und simulierte Auszahlung einschließlich Fehler und erneutem Versuch.
 - Kaufbeispiele für Tablet, E-Bike, Pauschalreise, Schuhe und Restaurantmenü; Varianten, Mengen, Warenkorb, Testzahlung und Bestellungen.
 - Muster-PDFs zum Download und Drucken für BuyMe-Servicegebühren und bezahlte Testkäufe. Geschützter Originalbeleg-Abruf und Buchhaltungsanbindung sind in [RECHNUNGEN.md](docs/RECHNUNGEN.md) beschrieben.
+- Verkäufer legen bei Direktkäufen den exakten Versandbetrag je Lieferland fest. In der Demo stehen Deutschland und Österreich zur Auswahl. Die Angaben erscheinen am Angebot, im Warenkorb und in der Bestätigung. Artikel desselben Verkäufers mit gleichem Tarif werden für das gewählte Land als eine Sendung berechnet. Unterschiedliche Tarife werden als getrennte Sendungen ausgewiesen. Versand und Cashback sind getrennte Beträge.
+
+Für einen Versandtest das **Tablet Air 11** in den Warenkorb legen und das Lieferland wechseln: Deutschland **0,00 €**, Österreich **6,90 €**. Das E-Bike ist im Test nur nach Deutschland lieferbar. Bei einem eigenen Testangebot **Produkt mit Direktkauf und Versand** auswählen, Versandbeträge eingeben und das Angebot in der Demo-Administration freigeben. Versand und Zahlung werden simuliert. Bei vollständiger Erstattung einer Sendung zeigt die Demo den zugehörigen Versandbetrag einmal als erstattet an.
 - Nachrichten und Support je Deal, Antworten und interne Adminnotizen.
 - Gegenseitige Bewertungen nach Abschluss; öffentliche Anbieterwerte zusammengefasst und Einzelbewertungen für die Beteiligten/Admin.
 - Adminübersichten für Konten, Angebote, Deals, Bestellungen, Zahlungen, Bewertungen und Streitfälle.
