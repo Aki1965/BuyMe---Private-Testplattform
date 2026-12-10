@@ -11,23 +11,25 @@ export function shippingDetails(row) {
   }).join('')}</ul><p>${esc(row.delivery)}</p>`;
 }
 
-export async function fetchLiveCatalog(config) {
+export async function fetchLiveCatalog(config, id) {
   const uri = new URL('/rest/v1/bm_catalog_offers',config.supabaseUrl);
   uri.search = new URLSearchParams({
-    select:'title,seller_name,display_price,description,shipping_de_cents,shipping_at_cents,delivery',
+    select:'offer_id,title,seller_name,display_price,description,shipping_de_cents,shipping_at_cents,delivery',
     order:'offer_id.asc',limit:'100'
   });
+  if (id) uri.searchParams.set('offer_id','eq.'+id);
   const response = await fetch(uri, {headers:{apikey:config.publishableKey},cache:'no-store'});
   if (!response.ok) throw Error('Die Angebote konnten nicht geladen werden.');
   return response.json();
 }
 
-export function renderLiveCatalog(root, offers) {
+export function renderLiveCatalog(root, offers, interactive = false) {
   root.innerHTML = offers.length ? offers.map(row => `<article class="card live-offer">
-    <h3>${esc(row.title)}</h3><p>${esc(row.seller_name)}</p>
+    <h3>${interactive?`<a href="#offer/${encodeURIComponent(row.offer_id)}">${esc(row.title)}</a>`:esc(row.title)}</h3><p>${esc(row.seller_name)}</p>
     <p class="preview-price">${esc(row.display_price)}</p>
     ${row.description ? '<p>'+esc(row.description)+'</p>' : ''}
     ${shippingDetails(row)}
+    ${interactive?`<a class="btn secondary" href="#offer/${encodeURIComponent(row.offer_id)}">Angebot ansehen</a>`:''}
   </article>`).join('') : '<p>Derzeit gibt es keine veröffentlichten Testangebote.</p>';
 }
 
@@ -51,12 +53,12 @@ export async function mountLiveCatalog(root, force = false) {
   if (!root.isConnected || offers===null) return;
   root.hidden = false;
   root.innerHTML = `<h2>Freigegebene BuyMe-Testangebote</h2>
-    <p>Diese Angebote kommen aus Supabase. Der Kauf ist in diesem Bereich noch nicht freigeschaltet.</p>
+    <p>Diese Angebote kommen aus Supabase. Bestellungen werden in dieser Vorschau simuliert.</p>
     <a class="btn secondary" href="./backend-preview.html">Anbieterbereich &amp; Angebotsprüfung</a>
     <button class="btn secondary" type="button" data-live-refresh>Aktualisieren</button>
     <div class="live-catalog-grid"></div>`;
   const grid = root.querySelector('.live-catalog-grid');
   if (failed) grid.textContent = 'Der Testkatalog ist derzeit nicht erreichbar.';
-  else renderLiveCatalog(grid,offers);
+  else renderLiveCatalog(grid,offers,true);
   root.querySelector('[data-live-refresh]').onclick = () => mountLiveCatalog(root,true);
 }

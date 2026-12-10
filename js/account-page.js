@@ -1,5 +1,8 @@
-import {createClient} from '@supabase/supabase-js';
-import {accountConfig as config} from './account-config.js';
+import {accountConfig, buyerReturnRoute, createBuymeAuth, getPreviewConfig} from './market-auth.js';
+
+let config=accountConfig;
+let previewOnly=false;
+const returnTo=buyerReturnRoute(new URLSearchParams(location.search).get('return'));
 import {createAccountService} from './account-service.js';
 import {accountInvoicePanel,loadAccountInvoices} from './invoice-account-ui.js';
 
@@ -13,7 +16,7 @@ let client, service, current = null, recovery = false, busy = false, refreshing 
 let notice = '', confirmedEmail = '';
 
 function layout(content) {
-  root.innerHTML = `<div class="layout"><section class="intro"><div class="eyebrow">DEIN BUYME-TESTKONTO</div><h1>Deine Entscheidung.<br>Dein BuyMe.</h1><p>Registriere dich kostenlos mit deiner eigenen E-Mail-Adresse und verwalte dein persönliches Testprofil.</p><ul class="benefits"><li>Bestätigung deiner E-Mail-Adresse</li><li>Dein geschütztes Benutzerprofil</li><li>Mitglied oder Anbieterinteressent</li></ul><div class="notice">Dein Konto wird zentral gespeichert. Der Marktplatz ist eine getrennte Demo mit fiktiven, lokalen Vorgängen und ohne echte Zahlungen.</div><a href="./index.html?demo=1">Testmarktplatz ansehen</a></section><section class="card">${notice ? `<p class="message" role="status">${esc(notice)}</p>` : ''}${content}</section></div>`;
+  root.innerHTML = `<div class="layout"><section class="intro"><div class="eyebrow">DEIN BUYME-TESTKONTO</div><h1>Deine Entscheidung.<br>Dein BuyMe.</h1><p>Registriere dich kostenlos mit deiner eigenen E-Mail-Adresse und verwalte dein persönliches Testprofil.</p><ul class="benefits"><li>Bestätigung deiner E-Mail-Adresse</li><li>Dein geschütztes Benutzerprofil</li><li>Mitglied oder Anbieterinteressent</li></ul><div class="notice">Dein Konto wird zentral gespeichert. Käufe in der Netlify-Vorschau werden simuliert.</div><a href="./index.html#market">Testmarktplatz ansehen</a></section><section class="card">${notice ? `<p class="message" role="status">${esc(notice)}</p>` : ''}${content}</section></div>`;
 }
 
 function showDocument(kind) {
@@ -62,8 +65,8 @@ function render() {
     const field = root.querySelector('input[name=email]'); if (field) field.value = confirmedEmail;
     return;
   }
-  const register = !['login', 'profile'].includes(page);
-  layout(`<nav class="tabs" aria-label="Konto"><a href="#register" ${register ? 'aria-current="page"' : ''}>Registrieren</a><a href="#login" ${!register ? 'aria-current="page"' : ''}>Anmelden</a></nav><h2>${register ? 'Kostenloses Testkonto erstellen' : 'Bei BuyMe anmelden'}</h2><form data-account="${register ? 'register' : 'login'}">${register ? '<label>Kontotyp<select name="role"><option value="member">Mitglied</option><option value="provider">Anbieterinteressent</option></select></label><label>Vor- und Nachname<input name="name" minlength="2" maxlength="100" autocomplete="name" required></label><label data-company hidden>Firmenname<input name="company" maxlength="160" autocomplete="organization"></label>' : ''}${email}${password('password', 'Passwort', !register)}${register ? `${password('passwordConfirm', 'Passwort wiederholen')}<p class="small">Mindestens 12 Zeichen. Deine E-Mail-Adresse muss anschließend bestätigt werden.</p><label class="check"><input name="terms" type="checkbox" required><span>Ich bin mindestens 18 Jahre alt und akzeptiere die <a href="#terms" target="_blank" rel="noopener">Testnutzungsbedingungen</a>. Hinweise zur Datenverarbeitung stehen im <a href="#privacy" target="_blank" rel="noopener">Datenschutz</a>.</span></label>` : ''}${errorBox}<button class="btn full">${register ? 'Registrieren' : 'Anmelden'}</button></form>${!register ? '<p><a href="#forgot">Passwort vergessen?</a></p>' : ''}`);
+  const register = !previewOnly && !['login', 'profile'].includes(page);
+  layout(`<nav class="tabs" aria-label="Konto"><a href="${previewOnly?esc(accountConfig.appOrigin+'/account.html#register'):'#register'}" ${register ? 'aria-current="page"' : ''}>Registrieren</a><a href="#login" ${!register ? 'aria-current="page"' : ''}>Anmelden</a></nav><h2>${register ? 'Kostenloses Testkonto erstellen' : 'Bei BuyMe anmelden'}</h2><form data-account="${register ? 'register' : 'login'}">${register ? '<label>Kontotyp<select name="role"><option value="member">Mitglied</option><option value="provider">Anbieterinteressent</option></select></label><label>Vor- und Nachname<input name="name" minlength="2" maxlength="100" autocomplete="name" required></label><label data-company hidden>Firmenname<input name="company" maxlength="160" autocomplete="organization"></label>' : ''}${email}${password('password', 'Passwort', !register)}${register ? `${password('passwordConfirm', 'Passwort wiederholen')}<p class="small">Mindestens 12 Zeichen. Deine E-Mail-Adresse muss anschließend bestätigt werden.</p><label class="check"><input name="terms" type="checkbox" required><span>Ich bin mindestens 18 Jahre alt und akzeptiere die <a href="#terms" target="_blank" rel="noopener">Testnutzungsbedingungen</a>. Hinweise zur Datenverarbeitung stehen im <a href="#privacy" target="_blank" rel="noopener">Datenschutz</a>.</span></label>` : ''}${errorBox}<button class="btn full">${register ? 'Registrieren' : 'Anmelden'}</button></form>${!register ? '<p><a href="#forgot">Passwort vergessen?</a></p>' : ''}`);
   if (register && page === 'register-provider') {
     const role = root.querySelector('select[name=role]');
     if (role) {
@@ -123,7 +126,7 @@ root.addEventListener('submit', async event => {
     notice = '';
     switch (form.dataset.account) {
       case 'register': await service.register(fields); confirmedEmail = fields.email; form.reset(); location.hash = 'confirmation'; break;
-      case 'login': current = await service.signIn(fields.email, fields.password); form.reset(); location.hash = 'profile'; break;
+      case 'login': current = await service.signIn(fields.email, fields.password); form.reset(); if(returnTo){location.replace('./index.html#'+returnTo);return;} location.hash = 'profile'; break;
       case 'forgot': await service.requestReset(fields.email); form.reset(); notice = 'Falls ein Konto besteht, erhältst du eine E-Mail zum Zurücksetzen.'; break;
       case 'resend': await service.resendConfirmation(fields.email); notice = 'Falls die Adresse bestätigt werden kann, wurde die E-Mail angefordert.'; break;
       case 'profile': current.profile = await service.saveProfile(fields); notice = 'Dein Profil wurde gespeichert.'; break;
@@ -143,14 +146,18 @@ root.addEventListener('submit', async event => {
 window.addEventListener('hashchange', () => { if (!busy) render(); });
 window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); });
 
+if (!(config.enabled && location.origin === config.appOrigin)) {
+  const preview=await getPreviewConfig();
+  if (preview?.checkoutEnabled) {
+    config={...config,supabaseUrl:preview.supabaseUrl,publishableKey:preview.publishableKey,enabled:true,appOrigin:location.origin,invoiceDocumentsEnabled:false};
+    previewOnly=true;
+  }
+}
 render();
 if (config.enabled && location.origin === config.appOrigin) {
   try {
-    client = createClient(config.supabaseUrl, config.publishableKey, {auth: {
-      flowType: 'pkce', detectSessionInUrl: true, autoRefreshToken: true,
-      persistSession: true, storage: sessionStorage, storageKey: 'buyme-test-account-auth'
-    }});
-    service = createAccountService(client, config);
+    client = createBuymeAuth(config,!previewOnly);
+    service = createAccountService(client, previewOnly?{...config,appOrigin:accountConfig.appOrigin}:config);
     client.auth.onAuthStateChange(event => {
       if (event === 'PASSWORD_RECOVERY') recovery = true;
       if (event === 'SIGNED_OUT') { current = null; recovery = false; }
