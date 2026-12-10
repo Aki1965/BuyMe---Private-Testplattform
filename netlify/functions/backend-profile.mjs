@@ -16,7 +16,7 @@ function reply(payload, status = 200, headers = {}) {
 export function createBackendProfileHandler(connect = createClient) {
   return async (request, context) => {
     if (context?.deploy?.context !== 'deploy-preview') return reply({code: 'preview_only'}, 404);
-    if (request.method === 'GET') return reply({supabaseUrl, publishableKey, offerId});
+    if (request.method === 'GET') return reply({supabaseUrl, publishableKey, offerId, checkoutEnabled: true});
     if (request.method !== 'POST') return reply({code: 'method_not_allowed'}, 405, {Allow: 'GET, POST'});
 
     const bearer = /^Bearer ([A-Za-z0-9._-]{1,8192})$/i.exec(request.headers.get('authorization') || '');

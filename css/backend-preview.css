@@ -21,3 +21,11 @@
 .live-rate-grid fieldset {min-width: 0; border: 1px solid #d5e0ef; border-radius: .6rem;}
 .live-actions {display: flex; flex-wrap: wrap; gap: .5rem;}
 .backend-preview textarea {width: 100%; min-height: 5rem; resize: vertical; font: inherit;}
+.live-buyer {max-width: 100%; padding-block: 1rem 2rem;}
+.live-buyer-grid {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: .75rem; margin-block: .75rem;}
+.live-buyer-steps {padding-left: 0; list-style: none; flex-wrap: wrap;}
+.live-buyer-steps [aria-current] {font-weight: 750;}
+.live-buyer input[type=number] {width: 5rem;}
+.live-buyer [data-buyer-feedback]:empty {display: none;}
+.live-buyer [data-buyer-feedback] {color: #9c292d;}
+.platform [data-supabase-logout] {white-space: nowrap;}
