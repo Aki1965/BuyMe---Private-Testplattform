@@ -1,5 +1,6 @@
 import {esc} from './ui.js';
 import {shippingDetails} from './live-catalog.js';
+import {previewProviderRequest,previewProviderWorkflow} from './provider-access.js';
 import {euro as money,offerAmountCents,cashbackFees} from './cashback.js';
 
 const labels = {active:'Veröffentlicht',pending:'In Prüfung',paused:'Pausiert',rejected:'Abgelehnt',blocked:'Abgelehnt'};
@@ -94,8 +95,7 @@ function billingSections(state) {
 function sections(state) {
   const applicant = state.provider_request;
   return `<section class="card"><h2>Anbieterbereich</h2>
-    ${applicant ? `<p>Anbieterantrag: <strong>${esc(applicant.display_name)}</strong> · ${applicant.status==='active'?'Freigegeben':esc(labels[applicant.status])}</p>
-      ${applicant.reason ? '<p>'+esc(applicant.reason)+'</p>' : ''}` : `<form data-action="request_provider">
+    ${applicant ? previewProviderRequest(applicant) : `<form data-action="request_provider">
         <label>Anbietername<input name="name" minlength="2" maxlength="100" required></label>
         <button type="submit" class="btn">Anbieterzugang beantragen</button></form>`}
     ${state.organizations.length ? `<details class="live-detail"><summary>Neues Testangebot</summary>${editForm(state.organizations)}</details>
@@ -132,14 +132,7 @@ export function createOfferWorkspace(root,client,onPublished) {
   let actorEmail = '';
   let busy = false;
   let factorId;
-  const rpc = async (action,payload={}) => {
-    const {data,error} = await client.rpc('bm_preview_offer_workflow',{action,payload});
-    if (error) {
-      if (['22023','42501','40001'].includes(error.code)) throw Error(error.message);
-      throw Error('Der Vorgang konnte nicht gespeichert werden. Bitte aktualisieren und erneut versuchen.');
-    }
-    return data;
-  };
+  const rpc = (action,payload) => previewProviderWorkflow(client,action,payload);
   const refresh = async (id=generation) => {
     const state = await rpc('state');
     if (id!==generation) return;
