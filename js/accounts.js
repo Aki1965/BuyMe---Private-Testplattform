@@ -1,3 +1,4 @@
+import {withOrderItems} from './shipping.js';
 import {walletSummary,offerUsed,activity} from './platform-model.js';
 import {fileStore} from './attachments.js';
 export function accountContext(state,type,id){
@@ -43,7 +44,7 @@ export function planAccountDeletion(state,type,id,actor){
   const items=order.items.filter(l=>!dealIds.has(l.dealId)&&!offerIds.has(l.offerId)&&!(type==='provider'&&l.providerId===id));
   if(!items.length)return [];
   if(items.length===order.items.length)return [order];
-  return [{...order,items,totalCents:items.reduce((n,l)=>n+l.totalCents,0),cashbackCents:items.reduce((n,l)=>n+l.cashbackCents,0),status:order.status==='failed'?'failed':items.every(l=>l.status==='refunded')?'refunded':items.some(l=>l.status==='refunded')?'partial_refund':'paid'}];
+  return [withOrderItems(order,items)];
  });
  next.payouts=next.payouts.flatMap(p=>{
   if(type==='member'&&p.userId===id)return [];
