@@ -29,3 +29,23 @@
 .live-buyer [data-buyer-feedback]:empty {display: none;}
 .live-buyer [data-buyer-feedback] {color: #9c292d;}
 .platform [data-supabase-logout] {white-space: nowrap;}
+
+.site-header .auth-header-actions:has([data-provider-entry]) {
+  min-width: 0;
+  row-gap: 8px;
+}
+.site-header .auth-header-actions .live-wallet-link {
+  display: inline-flex;
+}
+.live-wallet-link small {
+  font-size: .75em;
+  font-weight: 700;
+}
+@media (max-width: 850px) {
+  .site-header .auth-header-actions:has([data-provider-entry]) {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+    margin-inline-start: 0;
+  }
+}

@@ -6,6 +6,7 @@ const returnTo=buyerReturnRoute(new URLSearchParams(location.search).get('return
 import {createAccountService} from './account-service.js';
 import {accountInvoicePanel,loadAccountInvoices} from './invoice-account-ui.js';
 import {walletPanel,loadWallet} from './account-wallet.js';
+import {hasPreviewProviderAccess,previewProviderRequest,previewProviderWorkflow} from './provider-access.js';
 
 const root = document.querySelector('#account-main');
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -31,6 +32,26 @@ function showDocument(kind) {
   root.innerHTML = `<article class="card document">${!config.enabled ? '<p class="notice">Arbeitsstand vor der Freigabe. Die Registrierung ist geschlossen.</p>' : ''}${content[kind]}<p><a href="#register">Zur Registrierung</a></p></article>`;
 }
 
+async function loadProviderRequest(panel) {
+  try {
+    const {error} = await client.rpc('bm_ensure_my_profile');
+    if (error) throw error;
+    if (!panel.isConnected) return;
+    const state = await previewProviderWorkflow(client,'state');
+    if (!panel.isConnected) return;
+    const status = previewProviderRequest(state.provider_request);
+    panel.innerHTML = hasPreviewProviderAccess(state) ?
+      `${status}<a class="btn" href="./backend-preview.html">Zum Anbieterbereich</a>` :
+      status || `<p>Nach der Freigabe kannst du Testangebote einreichen.</p>
+        <form data-account="request-provider">
+          <label>Anbietername<input name="name" minlength="2" maxlength="100" autocomplete="organization" required></label>
+          ${errorBox}<button type="submit" class="btn full">Anbieterzugang beantragen</button>
+        </form>`;
+  } catch {
+    if (panel.isConnected) panel.textContent = 'Der Anbieterstatus konnte nicht geladen werden. Lade die Seite neu, um es erneut zu versuchen.';
+  }
+}
+
 function render() {
   const page = route();
   if (['imprint', 'privacy', 'terms'].includes(page)) { showDocument(page); return; }
@@ -47,6 +68,11 @@ function render() {
     return;
   }
   if (current) {
+    if (page === 'provider' && previewOnly) {
+      layout('<h2>Anbieter werden</h2><div data-provider-request><p role="status">Anbieterstatus wird geladen …</p></div><p><a href="#profile">Zum Kontoprofil</a></p>');
+      void loadProviderRequest(root.querySelector('[data-provider-request]'));
+      return;
+    }
     if (page === 'wallet' && previewOnly) {
       layout(walletPanel+'<p><button class="btn secondary" data-signout>Abmelden</button></p>');
       void loadWallet(client,root.querySelector('[data-wallet-content]'));
@@ -71,8 +97,8 @@ function render() {
     const field = root.querySelector('input[name=email]'); if (field) field.value = confirmedEmail;
     return;
   }
-  const register = !previewOnly && !['login', 'profile','wallet'].includes(page);
-  layout(`<nav class="tabs" aria-label="Konto"><a href="${previewOnly?esc(accountConfig.appOrigin+'/account.html#register'):'#register'}" ${register ? 'aria-current="page"' : ''}>Registrieren</a><a href="#login" ${!register ? 'aria-current="page"' : ''}>Anmelden</a></nav><h2>${register ? 'Kostenloses Testkonto erstellen' : 'Bei BuyMe anmelden'}</h2><form data-account="${register ? 'register' : 'login'}">${register ? '<label>Kontotyp<select name="role"><option value="member">Mitglied</option><option value="provider">Anbieterinteressent</option></select></label><label>Vor- und Nachname<input name="name" minlength="2" maxlength="100" autocomplete="name" required></label><label data-company hidden>Firmenname<input name="company" maxlength="160" autocomplete="organization"></label>' : ''}${email}${password('password', 'Passwort', !register)}${register ? `${password('passwordConfirm', 'Passwort wiederholen')}<p class="small">Mindestens 12 Zeichen. Deine E-Mail-Adresse muss anschließend bestätigt werden.</p><label class="check"><input name="terms" type="checkbox" required><span>Ich bin mindestens 18 Jahre alt und akzeptiere die <a href="#terms" target="_blank" rel="noopener">Testnutzungsbedingungen</a>. Hinweise zur Datenverarbeitung stehen im <a href="#privacy" target="_blank" rel="noopener">Datenschutz</a>.</span></label>` : ''}${errorBox}<button class="btn full">${register ? 'Registrieren' : 'Anmelden'}</button></form>${!register ? '<p><a href="#forgot">Passwort vergessen?</a></p>' : ''}`);
+  const register = !previewOnly && !['login','profile','wallet','provider'].includes(page);
+  layout(`<nav class="tabs" aria-label="Konto"><a href="${previewOnly?esc(accountConfig.appOrigin+'/account.html#'+(page==='provider'?'register-provider':'register')):'#register'}" ${register ? 'aria-current="page"' : ''}>Registrieren</a><a href="${page==='provider'?'#provider':'#login'}" ${!register ? 'aria-current="page"' : ''}>Anmelden</a></nav><h2>${register ? 'Kostenloses Testkonto erstellen' : page==='provider' ? 'Anmelden und Anbieterzugang beantragen' : 'Bei BuyMe anmelden'}</h2><form data-account="${register ? 'register' : 'login'}">${register ? '<label>Kontotyp<select name="role"><option value="member">Mitglied</option><option value="provider">Anbieterinteressent</option></select></label><label>Vor- und Nachname<input name="name" minlength="2" maxlength="100" autocomplete="name" required></label><label data-company hidden>Firmenname<input name="company" maxlength="160" autocomplete="organization"></label>' : ''}${email}${password('password', 'Passwort', !register)}${register ? `${password('passwordConfirm', 'Passwort wiederholen')}<p class="small">Mindestens 12 Zeichen. Deine E-Mail-Adresse muss anschließend bestätigt werden.</p><label class="check"><input name="terms" type="checkbox" required><span>Ich bin mindestens 18 Jahre alt und akzeptiere die <a href="#terms" target="_blank" rel="noopener">Testnutzungsbedingungen</a>. Hinweise zur Datenverarbeitung stehen im <a href="#privacy" target="_blank" rel="noopener">Datenschutz</a>.</span></label>` : ''}${errorBox}<button class="btn full">${register ? 'Registrieren' : 'Anmelden'}</button></form>${!register ? '<p><a href="#forgot">Passwort vergessen?</a></p>' : ''}`);
   if (register && page === 'register-provider') {
     const role = root.querySelector('select[name=role]');
     if (role) {
@@ -132,7 +158,17 @@ root.addEventListener('submit', async event => {
     notice = '';
     switch (form.dataset.account) {
       case 'register': await service.register(fields); confirmedEmail = fields.email; form.reset(); location.hash = 'confirmation'; break;
-      case 'login': current = await service.signIn(fields.email, fields.password); form.reset(); if(returnTo){location.replace('./index.html#'+returnTo);return;} if (route() !== 'wallet') location.hash = 'profile'; break;
+      case 'login': current = await service.signIn(fields.email, fields.password); form.reset(); if(returnTo){location.replace('./index.html#'+returnTo);return;} if (!['wallet','provider'].includes(route())) location.hash = 'profile'; break;
+      case 'request-provider':
+        if (!previewOnly || !current) return;
+        try {
+          await previewProviderWorkflow(client,'request_provider',{name:fields.name});
+        } catch (failure) {
+          if (error.isConnected) { error.textContent = failure.message; error.focus(); }
+          return;
+        }
+        notice = 'Dein Anbieterantrag wurde eingereicht.';
+        break;
       case 'forgot': await service.requestReset(fields.email); form.reset(); notice = 'Falls ein Konto besteht, erhältst du eine E-Mail zum Zurücksetzen.'; break;
       case 'resend': await service.resendConfirmation(fields.email); notice = 'Falls die Adresse bestätigt werden kann, wurde die E-Mail angefordert.'; break;
       case 'profile': current.profile = await service.saveProfile(fields); notice = 'Dein Profil wurde gespeichert.'; break;

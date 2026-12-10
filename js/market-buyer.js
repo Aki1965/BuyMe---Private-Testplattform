@@ -1,6 +1,7 @@
 import {accountConfig,buyerLoginLink,createBuymeAuth,getPreviewConfig,isOfferId} from './market-auth.js';
 import {fetchLiveCatalog,shippingDetails} from './live-catalog.js';
 import {esc,icon} from './ui.js';
+import {hasPreviewProviderAccess,previewProviderWorkflow} from './provider-access.js';
 
 import {euro as amount} from './cashback.js';
 const countryName = {DE:'Deutschland',AT:'Österreich'};
@@ -33,6 +34,7 @@ const cartRows = (quote, editable) => quote.items.map(line => {
 export function createMarketBuyer({refresh, go, demo = false}) {
   let config,client,user,profileReady,loading=!demo,cart=null,country='DE',busy=false,request;
   let authGeneration=0;
+  let providerAccess=false;
   const preview = () => config?.checkoutEnabled===true && !demo;
   const liveRoute = (route,localAuth) => !demo && (route.startsWith('offer/')||
     route==='checkout/live'||route.startsWith('order/')||(route==='cart'&&(preview()&&(user||!localAuth))));
@@ -50,21 +52,41 @@ export function createMarketBuyer({refresh, go, demo = false}) {
     const generation=++authGeneration;
     const before=user?.id;
     if (!session) {
-      user=null; cart=null; request=null; profileReady=null;country='DE';
+      user=null; cart=null; request=null; profileReady=null;providerAccess=false;country='DE';
     } else {
       const {data,error} = await client.auth.getUser(session.access_token);
       if (generation!==authGeneration) return;
       user = !error&&data.user?.email_confirmed_at&&!data.user?.is_anonymous ? data.user : null;
-      if (user?.id!==before) {cart=null;request=null;profileReady=null;country='DE';}
+      if (user?.id!==before) {cart=null;request=null;profileReady=null;providerAccess=false;country='DE';}
     }
     loading=false;
     refresh();
     if (preview()&&user) {
       try {
         await ensureProfile();
+        void refreshProviderLink(generation);
         const quote=await rpc('cart');
         if(generation===authGeneration){cart=quote;updateBadge();}
       } catch { /* The cart page reports its own load error. */ }
+    }
+  }
+
+  const providerLinkLabel = () => providerAccess ? 'Anbieterbereich' : 'Anbieter werden';
+  const providerLinkHref = () => providerAccess ? './backend-preview.html' :
+    preview() ? './account.html#provider' : './account.html#register-provider';
+
+  async function refreshProviderLink(generation) {
+    let access = false;
+    try {
+      access = hasPreviewProviderAccess(await previewProviderWorkflow(client,'state'));
+    } catch { /* The account can retry the status check. */ }
+    if (generation!==authGeneration) return;
+    providerAccess=access;
+    // Leave the active cart, checkout and search controls mounted during the lookup.
+    const link=document.querySelector('[data-provider-entry]');
+    if (link) {
+      link.href=providerLinkHref();
+      link.textContent=providerLinkLabel();
     }
   }
 
@@ -213,7 +235,9 @@ export function createMarketBuyer({refresh, go, demo = false}) {
     if(demo||localAuth&&!user)return null;
     if(!config&&!loading)return null;
     return `<a href="#cart" class="cart-header" aria-label="Warenkorb">${icon('cart')}<span>Warenkorb</span><b data-live-cart-count>${cart?.items.reduce((sum,line)=>sum+line.quantity,0)||0}</b></a>`+
-      (user?`<a class="signed-account" href="./account.html#profile">Mein Konto</a>
+      (loading?'':`<a class="btn secondary small" data-provider-entry href="${providerLinkHref()}">${providerLinkLabel()}</a>`)+
+      (user?`${preview()?`<a class="wallet-chip live-wallet-link" href="./account.html#wallet">${icon('wallet')} Wallet <small>Test</small></a>`:''}
+        <a class="btn secondary small" href="./account.html#profile">Mein Konto</a>
         <button type="button" class="btn secondary small" data-supabase-logout>Abmelden</button>`:
         loading?'':`<a class="btn secondary small" href="${buyerLoginLink('market')}">Anmelden</a>
         <a class="btn primary small" href="${esc(new URL('/account.html#register',accountConfig.appOrigin).href)}">Registrieren</a>`);
