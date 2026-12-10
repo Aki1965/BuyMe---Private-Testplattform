@@ -2,24 +2,26 @@ import {accountConfig,buyerLoginLink,createBuymeAuth,getPreviewConfig,isOfferId}
 import {fetchLiveCatalog,shippingDetails} from './live-catalog.js';
 import {esc,icon} from './ui.js';
 
-const eur = new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'});
-const amount = cents => eur.format(cents/100);
+import {euro as amount} from './cashback.js';
 const countryName = {DE:'Deutschland',AT:'Österreich'};
 const layout = (title, body) => `<section class="live-buyer"><div class="page-heading"><div>
   <h1>${title}</h1><p>Privater Testbetrieb · keine echten Zahlungen</p></div>
   <a class="btn secondary" href="#market">Zum Marktplatz</a></div>${body}</section>`;
 const steps = n => `<ol class="purchase-steps live-buyer-steps">${['Warenkorb','Bestellung','Bestätigung & Deal'].map((label,i)=>
   `<li ${i+1===n?'aria-current="step"':''}>${i+1} · ${label}</li>`).join('')}</ol>`;
-const totals = quote => `<dl class="purchase-totals"><div><dt>Warenwert</dt><dd>${amount(quote.goods_cents)}</dd></div>
+const cashbackTotal = quote => quote.cashback_cents > 0;
+const totals = (quote,confirmed = false) => `<dl class="purchase-totals"><div><dt>Warenwert</dt><dd>${amount(quote.goods_cents)}</dd></div>
   <div><dt>Versand</dt><dd>${quote.valid?amount(quote.shipping_cents):'–'}</dd></div>
-  <div class="grand-total"><dt>Test-Gesamtbetrag</dt><dd>${quote.valid?amount(quote.total_cents):'–'}</dd></div></dl>`;
+  <div class="grand-total"><dt>Test-Gesamtbetrag</dt><dd>${quote.valid?amount(quote.total_cents):'–'}</dd></div>
+  ${quote.valid&&cashbackTotal(quote)?`<div><dt>${confirmed?'Im BuyMe-Wallet gutgeschrieben':'Cashback nach Testbestellung (separate Gutschrift)'}</dt><dd>${amount(quote.cashback_cents)}</dd></div>`:''}</dl>`;
 const cartRows = (quote, editable) => quote.items.map(line => {
   const unavailable = typeof line.price_cents !== 'number';
   return `<article class="panel live-offer">
     <h3><a href="#offer/${esc(line.offer_id)}">${esc(line.title||'Angebot nicht verfügbar')}</a></h3>
     ${line.seller_name?'<p>'+esc(line.seller_name)+'</p>':''}
     ${line.description?'<p>'+esc(line.description)+'</p>':''}
-    <p>${line.quantity} × ${unavailable?'–':amount(line.price_cents)}</p>${shippingDetails(line)}
+    <p>${line.quantity} × ${unavailable?'–':amount(line.price_cents)}</p>
+    ${line.cashback_total_cents>0?`<p><strong>${amount(line.cashback_total_cents)} Cashback</strong> (${amount(line.cashback_cents)} pro Stück)</p>`:''}${shippingDetails(line)}
     ${unavailable||line.shipping_cents==null?'<p>Für dieses Lieferland derzeit nicht verfügbar.</p>':''}
     ${editable?`<form data-buyer-action="quantity" data-id="${esc(line.offer_id)}">
       <label>Menge <input name="quantity" type="number" min="1" max="20" value="${line.quantity}" required ${unavailable?'disabled':''}></label>
@@ -118,7 +120,7 @@ export function createMarketBuyer({refresh, go, demo = false}) {
         root.innerHTML=layout(esc(offer.title),`<article class="panel live-offer">
           <h2>${esc(offer.seller_name)}</h2><p class="preview-price">${esc(offer.display_price)}</p>
           <p>${esc(offer.description)}</p><h3>Versand und Lieferzeit</h3>${shippingDetails(offer)||'<p>Keine Versandangaben hinterlegt.</p>'}
-          <p>Für dieses Testangebot ist kein Cashback hinterlegt.</p>
+          <p><strong>${amount(offer.cashback_cents)} Cashback</strong> pro Stück nach bestätigter Testbestellung</p>
           ${user?`<form data-buyer-action="add" data-id="${esc(id)}"><button class="btn primary">In den Warenkorb</button></form>`:
             `<a class="btn primary" href="${buyerLoginLink(route)}">Anmelden und Deal starten</a>`}
           <p data-buyer-feedback role="alert"></p></article>`);
@@ -133,8 +135,12 @@ export function createMarketBuyer({refresh, go, demo = false}) {
         const order=await rpc('receipt',{id});
         if(!current())return;
         root.innerHTML=layout('Testbestellung bestätigt',steps(3)+`<p>Bestellnummer: ${esc(order.id)}</p>
-          <p>Die Bestellung und die zugehörigen Deals wurden gespeichert.</p><ul>${order.deal_ids.map(d=>'<li>Deal '+esc(d)+'</li>').join('')}</ul>
-          <p>Lieferland: ${countryName[order.country]}</p><div class="live-buyer-grid">${cartRows(order,false)}</div>${totals(order)}`);
+          <p>Die Bestellung und die zugehörigen Deals wurden gespeichert.</p><ul>${order.deal_ids.map((id,index)=> {
+            const reward=order.items[index]?.cashback_total_cents;
+            return `<li>Deal ${esc(id)}${reward>0?' · '+amount(reward)+' Cashback':''}</li>`;
+          }).join('')}</ul>
+          <p>Lieferland: ${countryName[order.country]}</p><div class="live-buyer-grid">${cartRows(order,false)}</div>${totals(order,true)}
+          <a class="btn secondary" href="./account.html#wallet">Zum BuyMe-Wallet</a>`);
         return;
       }
       const quote=await rpc('cart');

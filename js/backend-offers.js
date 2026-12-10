@@ -1,9 +1,8 @@
 import {esc} from './ui.js';
 import {shippingDetails} from './live-catalog.js';
+import {euro as money,offerAmountCents,cashbackFees} from './cashback.js';
 
-const eur = new Intl.NumberFormat('de-DE',{style:'currency',currency:'EUR'});
 const labels = {active:'Veröffentlicht',pending:'In Prüfung',paused:'Pausiert',rejected:'Abgelehnt',blocked:'Abgelehnt'};
-const money = cents => eur.format(cents/100);
 const countries = [['de','Deutschland','shipping_de_cents'],['at','Österreich','shipping_at_cents']];
 const rateOptions = [['off','Keine Lieferung'],['free','Kostenloser Versand (0,00 €)'],['paid','Kostenpflichtiger Versand']];
 
@@ -21,6 +20,22 @@ function rates(offer) {
   }).join('');
 }
 
+function costBreakdown(price,cashback,net,vat,quantity=1) {
+  return `<dl class="purchase-totals">
+    <div><dt>Verkaufspreis (Warenwert${quantity>1?' für '+quantity+' Stück':''})</dt><dd>${money(price*quantity)}</dd></div>
+    <div><dt>Cashback für Käufer (100 %)</dt><dd>${money(cashback)}</dd></div>
+    <div><dt>BuyMe-Servicegebühr netto (15 %)</dt><dd>${money(net)}</dd></div>
+    <div><dt>Umsatzsteuer auf die Servicegebühr (19 %)</dt><dd>${money(vat)}</dd></div>
+    <div><dt>BuyMe-Servicegebühr brutto</dt><dd>${money(net+vat)}</dd></div>
+    <div class="grand-total"><dt>Gesamtkosten für den Anbieter</dt><dd>${money(cashback+net+vat)}</dd></div>
+  </dl>`;
+}
+
+function offerCosts(price,cashback) {
+  const {net,vat} = cashbackFees(cashback);
+  return costBreakdown(price,cashback,net,vat);
+}
+
 function editForm(organizations, offer) {
   const price = offer ? offer.price_cents/100 : '';
   return `<form data-action="save_offer">
@@ -30,6 +45,10 @@ function editForm(organizations, offer) {
     <label>Angebotstitel<input name="title" minlength="5" maxlength="100" required value="${esc(offer?.title)}"></label>
     <label>Beschreibung<textarea name="description" minlength="10" maxlength="1500" required>${esc(offer?.terms)}</textarea></label>
     <label>Warenpreis in Euro<input name="item_price" type="number" min="0.01" max="100000" step="0.01" required value="${price}"></label>
+    <label>Cashback pro Stück in Euro<input name="cashback" type="number" min="0.01" max="100000" step="0.01" required
+      value="${offer?.cashback_cents ? offer.cashback_cents/100 : ''}"></label>
+    <div data-offer-costs aria-live="polite">${offer?.cashback_cents ? offerCosts(offer.price_cents,offer.cashback_cents) :
+      '<p>Gib Verkaufspreis und Cashback ein, um die Kosten pro Stück zu berechnen.</p>'}</div>
     <label>Lieferzeit oder Liefertermin<input name="delivery" minlength="3" maxlength="120" required
       placeholder="z. B. 2–4 Werktage ab Zahlung" value="${esc(offer?.delivery)}"></label>
     <div class="live-rate-grid">${rates(offer)}</div>
@@ -49,7 +68,27 @@ function moderationForm(item, provider) {
 }
 
 function offerCard(row) {
-  return `<h3>${esc(row.title)}</h3><p>${money(row.price_cents)}</p><p>${esc(row.terms)}</p>${shippingDetails(row)}`;
+  return `<h3>${esc(row.title)}</h3><p>${money(row.price_cents)}</p><p>${esc(row.terms)}</p>${row.cashback_cents ? offerCosts(row.price_cents,row.cashback_cents) : ''}${shippingDetails(row)}`;
+}
+
+function dealSummary(row) {
+  return `<summary>${esc(row.offer_title)} · Cashback ${money(row.cashback_cents)}</summary>
+    <p>Bestellung <code>${esc(row.order_id)}</code><br>Deal <code>${esc(row.deal_id)}</code></p>`;
+}
+
+function billingSections(state) {
+  const {billing=[],deals=[]} = state;
+  return `${state.organizations.length ? `<section class="card"><h2>Bestellungen &amp; Deals</h2>
+      ${deals.map(row=>`<details class="live-detail">${dealSummary(row)}
+        <p>${row.quantity} Stück · ${row.status==='available'?'Cashback im Test-Wallet verfügbar':'Cashback vorgemerkt'}</p>
+        ${costBreakdown(row.unit_price_cents,row.cashback_cents,row.fee_net_cents,row.fee_vat_cents,row.quantity)}</details>`).join('')
+        || '<p>Es liegen noch keine Testbestellungen vor.</p>'}</section>` : ''}
+    ${state.billing_enabled ? `<section class="card"><h2>Rechnungen &amp; Abrechnung</h2>
+      <p>Simulierte Abrechnung ohne Zahlungsaufforderung oder Steuerrechnung. Angezeigt werden bis zu 100 Deals.</p>
+      ${billing.map(row=>`<details class="live-detail">${dealSummary(row)}
+        <p><time datetime="${esc(row.created_at)}">${new Date(row.created_at).toLocaleDateString('de-DE')}</time></p>
+        ${costBreakdown(row.unit_price_cents,row.cashback_cents,row.fee_net_cents,row.fee_vat_cents,row.quantity)}</details>`).join('')
+        || '<p>Es liegen noch keine Testabrechnungen vor.</p>'}</section>` : ''}`;
 }
 
 function sections(state) {
@@ -67,6 +106,7 @@ function sections(state) {
           ${offer.status==='active'?`<form data-action="pause_offer"><input type="hidden" name="id" value="${esc(offer.id)}">
             <input type="hidden" name="revision" value="${esc(offer.revision)}"><button class="btn secondary">Pausieren</button></form>`:''}</article>`).join(''):'<p>Du hast noch keine Testangebote eingereicht.</p>'}`:''}
   </section>
+  ${billingSections(state)}
   ${state.moderator ? `<section class="card"><h2>Angebotsprüfung</h2>${state.moderation_ready ? `
     <h3>Anbieteranträge</h3>${state.provider_queue.map(org=>`<article class="live-work-item">
       <h4>${esc(org.display_name)}</h4>${moderationForm(org,true)}</article>`).join('')||'<p>Keine offenen Anbieteranträge.</p>'}
@@ -115,6 +155,16 @@ export function createOfferWorkspace(root,client,onPublished) {
     try { await fn(id); } catch (error) {if(id===generation)showError(error);}
     finally {busy=false;if(button.isConnected)button.disabled=false;}
   }
+  root.addEventListener('input',event=>{
+    if (!['item_price','cashback'].includes(event.target.name)) return;
+    const {elements} = event.target.form;
+    const output = event.target.form.querySelector('[data-offer-costs]');
+    try {
+      output.innerHTML=offerCosts(offerAmountCents(elements.item_price.value),offerAmountCents(elements.cashback.value));
+    } catch {
+      output.textContent='Gib gültige positive Beträge für Verkaufspreis und Cashback ein.';
+    }
+  });
   root.addEventListener('change',event=>{
     const code=event.target.dataset.rate;
     if (!code) return;
@@ -165,7 +215,9 @@ export function createOfferWorkspace(root,client,onPublished) {
       } else {
         if (action==='provider'||action==='offer') action=button.value+'_'+action;
         if (action==='save_offer') {
-          payload.price_cents=cents(payload.item_price);
+          payload.price_cents=offerAmountCents(payload.item_price);
+          payload.cashback_cents=offerAmountCents(payload.cashback);
+          delete payload.cashback;
           for (const [code,,key] of countries) {
             const mode=payload['mode_'+code];
             payload[key]=mode==='off'?null:mode==='free'?0:cents(payload['price_'+code]);

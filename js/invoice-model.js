@@ -45,8 +45,12 @@ export function simulateFeePayment(state, actor, dealId, date = new Date().toISO
   const deal = provider && state.deals.find(d => d.id === dealId && d.providerId === provider.id);
   if (!deal || !canSimulateFee(deal)) throw Error('Für diesen Deal ist keine Testabrechnung möglich.');
   const cents = Math.round(deal.fee * 100);
+  const charges = deal.feeBreakdown ? [
+    {title: 'BuyMe-Servicegebühr netto (15 %)', quantity: 1, unitCents: deal.feeBreakdown.net, totalCents: deal.feeBreakdown.net},
+    {title: 'Umsatzsteuer auf die Servicegebühr (19 %)', quantity: 1, unitCents: deal.feeBreakdown.vat, totalCents: deal.feeBreakdown.vat}
+  ] : [{title: 'Servicegebühr für ' + deal.offer, quantity: 1, unitCents: cents, totalCents: cents}];
   deal.demoServiceInvoice = invoice('TEST-GEB-' + deal.id, 'BuyMe-Servicegebühr', 'BuyMe · Testplattform',
-    provider.name, date, deal.id, [{title: 'Servicegebühr für ' + deal.offer, quantity: 1, unitCents: cents, totalCents: cents}]);
+    provider.name, date, deal.id, charges);
   event(deal, 'payment', 'Servicegebühr bezahlt · Simulation', deal.demoServiceInvoice.id, provider.name);
   return deal.demoServiceInvoice;
 }
