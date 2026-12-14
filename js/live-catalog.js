@@ -23,43 +23,13 @@ export async function fetchLiveCatalog(config, id) {
   return response.json();
 }
 
-export function renderLiveCatalog(root, offers, interactive = false) {
+export function renderLiveCatalog(root, offers) {
   root.innerHTML = offers.length ? offers.map(row => `<article class="card live-offer">
-    <h3>${interactive?`<a href="#offer/${encodeURIComponent(row.offer_id)}">${esc(row.title)}</a>`:esc(row.title)}</h3><p>${esc(row.seller_name)}</p>
+    <h3>${esc(row.title)}</h3><p>${esc(row.seller_name)}</p>
     <p class="preview-price">${esc(row.display_price)}</p>
     <p><strong>${euro(row.cashback_cents)} Cashback</strong> pro Stück</p>
     ${row.description ? '<p>'+esc(row.description)+'</p>' : ''}
     ${shippingDetails(row)}
-    ${interactive?`<a class="btn secondary" href="#offer/${encodeURIComponent(row.offer_id)}">Angebot ansehen</a>`:''}
+    <a class="btn secondary" href="./index.html#offer/${encodeURIComponent(row.offer_id)}">Angebot ansehen</a>
   </article>`).join('') : '<p>Derzeit gibt es keine veröffentlichten Testangebote.</p>';
-}
-
-let catalogue;
-let fetchedAt = 0;
-async function loadMarketCatalogue() {
-  const response = await fetch('/.netlify/functions/backend-profile', {cache:'no-store'});
-  if (response.status === 404) return null;
-  if (response.status === 401) return null;
-  if (!response.ok) throw Error('Testvorschau nicht erreichbar.');
-  return fetchLiveCatalog(await response.json());
-}
-
-export async function mountLiveCatalog(root, force = false) {
-  if (!root) return;
-  if (!catalogue || force || Date.now()-fetchedAt>15_000) {
-    fetchedAt = Date.now();
-    catalogue = loadMarketCatalogue().then(offers=>({offers}),()=>({failed:true}));
-  }
-  const {offers,failed} = await catalogue;
-  if (!root.isConnected || offers===null) return;
-  root.hidden = false;
-  root.innerHTML = `<h2>Freigegebene BuyMe-Testangebote</h2>
-    <p>Diese Angebote kommen aus Supabase. Bestellungen werden in dieser Vorschau simuliert.</p>
-    <a class="btn secondary" href="./backend-preview.html">Anbieterbereich &amp; Angebotsprüfung</a>
-    <button class="btn secondary" type="button" data-live-refresh>Aktualisieren</button>
-    <div class="live-catalog-grid"></div>`;
-  const grid = root.querySelector('.live-catalog-grid');
-  if (failed) grid.textContent = 'Der Testkatalog ist derzeit nicht erreichbar.';
-  else renderLiveCatalog(grid,offers,true);
-  root.querySelector('[data-live-refresh]').onclick = () => mountLiveCatalog(root,true);
 }
