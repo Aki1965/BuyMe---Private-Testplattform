@@ -98,6 +98,39 @@ export default async function handle(req,ctx){
   if(!/^(sk|rk)_test_/.test(key||''))return reply({error:'Stripe-Testschlüssel fehlt in Netlify.'},503);
   const origin=new URL(req.url).origin;
   if(req.headers.get('origin')!==origin||!origin.startsWith('https://'))return reply({},403);
+  // Sandbox-only simulation of a provider prepayment. No real wallet or Connect top-up.
+  if(req.headers.get('x-buyme-funding')==='v1'){
+    try{
+      const {provider,amount,nonce,session}=await req.json();
+      if(!['A-101','A-104','A-106','A-SHOP-MODE','A-SHOP-TISCH'].includes(provider)||
+        !Number.isSafeInteger(amount)||amount<1000||amount>10000000||
+        !/^[a-f0-9-]{36}$/.test(nonce))return reply({error:'Ungültige Testaufladung.'},400);
+      const url='https://api.stripe.com/v1/checkout/sessions';
+      const headers={Authorization:'Bearer '+key};
+      if(session){
+        if(!/^cs_test_[a-zA-Z0-9]+$/.test(session))return reply({},400);
+        const res=await fetch(url+'/'+session+'?expand[]=payment_intent.latest_charge',{headers});
+        const s=await res.json(),charge=s.payment_intent?.latest_charge;
+        if(!res.ok||s.id!==session||s.livemode!==false||s.metadata?.funding_provider!==provider||
+          s.client_reference_id!==nonce||s.amount_total!==amount||s.currency!=='eur'||
+          s.status!=='complete'||s.payment_status!=='paid'||!charge?.id||charge.livemode!==false||
+          charge.status!=='succeeded'||charge.amount_captured!==amount||charge.amount_refunded!==0||charge.disputed)
+          return reply({error:'Noch keine gültige Zahlung bestätigt. Kein Guthaben gebucht.'},409);
+        return reply({paid:true,provider,amount,reference:charge.id});
+      }
+      const back=origin+'/index.html?demo=1&funding=';
+      const body=new URLSearchParams({mode:'payment','payment_method_types[0]':'card',
+        success_url:back+'verify#budget',cancel_url:back+'cancel#budget',
+        client_reference_id:nonce,'metadata[funding_provider]':provider,
+        'line_items[0][price_data][currency]':'eur','line_items[0][price_data][unit_amount]':String(amount),
+        'line_items[0][price_data][product_data][name]':'BuyMe · Cashback-Budget '+provider+' (Testgeld)',
+        'line_items[0][quantity]':'1'});
+      const res=await fetch(url,{method:'POST',headers:{...headers,'Idempotency-Key':'fund-'+nonce},body});
+      const s=await res.json();
+      if(!res.ok||s.livemode!==false||!s.id.startsWith('cs_test_')||new URL(s.url).origin!=='https://checkout.stripe.com')throw Error();
+      return reply({url:s.url,id:s.id});
+    }catch{return reply({error:'Stripe-Testaufladung vorübergehend nicht erreichbar.'},502);}
+  }
   if(req.headers.get('x-buyme-sample')==='v1'){
     try{
       const data=await req.json();
