@@ -203,6 +203,42 @@ function walletPage(){const w=M.walletSummary(state,session.member),ds=myDeals()
 function providerDashboard(){const p=me(),os=state.offers.filter(o=>o.providerId===p.id),ds=myDeals(),review=ds.filter(d=>['requested','review'].includes(d.status)),used=os.reduce((a,o)=>a+M.offerUsed(state,o.id),0);return heading('Hallo, '+userText(p.name)+'.','Gewinne Kunden mit Angeboten, die sich für beide Seiten lohnen.',link('Neues Angebot '+icon('plus'),'offer-new')+' '+link('Cashback aufladen','budget'))+`<section class="stats four">${stat('Aktive Angebote',os.filter(o=>o.status==='active').length,'Von der Administration freigegeben','deal')}${stat('Kunden-Deals',ds.length,'Alle Abschlüsse im Überblick','users')}${stat('Annahmen & Nachweise',review.length,'Warten auf deine Bearbeitung','clock')}${stat('Reserviert / verbraucht',money(used),'Cashback und Servicegebühr inkl. Umsatzsteuer','wallet')}</section><section class="provider-banner"><div><div class="eyebrow">DEIN NÄCHSTER SCHRITT</div><h2>${review.length?review.length+' Abschlüsse warten auf deine Prüfung':'Bereit für neue Kunden?'}</h2><p>${review.length?'Prüfe die Nachweise und bestätige erfolgreiche Abschlüsse.':'Erstelle ein neues Angebot und lasse es im Admin Cockpit freigeben.'}</p></div>${link(review.length?'Nachweise prüfen '+icon('arrow'):'Angebot erstellen '+icon('plus'),review.length?'deals':'offer-new','btn white')}</section><div class="two-col"><section class="panel"><div class="section-heading"><h2>Letzte Kunden-Deals</h2><a href="#deals">Alle ansehen ${icon('arrow')}</a></div>${ds.slice(0,4).map(d=>`<a class="compact-deal" href="#deal:${d.id}"><span><strong>${userText(d.user)}</strong><small>${d.id} · ${userText(d.offer)}</small></span>${badge(d.status)}<strong>${money(d.cashback)}</strong>${icon('chevron')}</a>`).join('')||'<p class="muted">Deine ersten Kunden-Deals erscheinen hier.</p>'}</section><section class="panel budget-teaser"><div class="eyebrow">DEIN KAMPAGNENBUDGET</div><h2>${money(p.credit)}</h2><p>Demo-Guthaben für neue Angebote und Budgeterhöhungen.</p><a href="#budget" class="btn secondary">Budget verwalten ${icon('arrow')}</a><div class="fineprint">Bestehende Angebote haben eigene Budgets. Reservierungen bleiben direkt dem jeweiligen Deal zugeordnet.</div></section></div>`;}
 function providerOffers(){const os=state.offers.filter(o=>o.providerId===session.provider);return heading('Meine Angebote','Erstellen, zur Freigabe einreichen und bestehende Kampagnen steuern.',link('Neues Angebot '+icon('plus'),'offer-new'))+`<section class="panel"><div class="table-scroll"><table><thead><tr><th>Angebot</th><th>Cashback</th><th>Status</th><th>Budget / noch frei</th><th>Deals</th><th>Aktionen</th></tr></thead><tbody>${os.map(o=>`<tr><td><a href="#offer:${o.id}"><strong>${userText(o.title)}</strong><small>${o.id} · ${esc(classificationLabel(o))}</small></a>${o.status==='rejected'?`<small class="text-red">${esc(o.moderationNote)}</small>`:''}</td><td class="amount">${money(o.cashback)}</td><td>${badge(o.status,'offer')}</td><td><strong>${money(o.budget)}</strong><small>${money(M.offerAvailable(state,o))} frei</small></td><td>${state.deals.filter(d=>d.offerId===o.id).length}</td><td><div class="table-actions"><a class="text-btn" href="#offer-edit:${o.id}">Bearbeiten</a>${['active','paused'].includes(o.status)?`<button class="text-btn" data-action="toggle-offer" data-id="${o.id}">${o.status==='active'?'Pausieren':'Aktivieren'}</button>`:''}</div></td></tr>`).join('')}</tbody></table></div>${!os.length?empty('Dein erstes Angebot','Erstelle ein Angebot mit Prämie und klaren Bedingungen.',link('Angebot erstellen','offer-new')):''}</section>`;}
 const fundingKey=id=>'buyme-funding-v1:'+id;
+function stripeReceiptLink(x){
+  const url=sessionStorage.getItem('buyme-stripe-receipt:'+x.reference);
+  return url&&/^https:\/\/pay\.stripe\.com\/receipts\//.test(url)
+    ?`<a class="btn secondary small" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Stripe-Originalbeleg</a>`:'';
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-funding-receipt]');
+  if(!button||route!=='budget'||role!=='provider')return;
+  const entry=state.stripeFunding?.find(x=>x.provider===auth.id&&x.reference===button.dataset.fundingReceipt);
+  if(!entry)return;
+  const dialog=document.createElement('dialog');
+  dialog.className='bm-funding-document';
+  dialog.innerHTML=`<style>
+    .bm-funding-document{width:min(640px,92vw);box-sizing:border-box;border:0;border-radius:16px;padding:clamp(18px,4vw,36px);color:#112e56;overflow-wrap:anywhere}
+    .bm-funding-document::backdrop{background:#09244b99}
+    .bm-funding-document dl{margin:24px 0}.bm-funding-document dt{color:#486487;font-size:14px}
+    .bm-funding-document dd{margin:4px 0 16px;font-weight:600}
+    @media print{body>*:not(.bm-funding-document),.bm-funding-document footer{display:none!important}
+      .bm-funding-document{position:static;width:100%;max-height:none;overflow:visible}
+      .bm-funding-document::backdrop{background:white}}
+  </style><strong style="color:#1156bf">BuyMe · Stripe Sandbox</strong>
+  <h2>Einzahlungsbeleg · Testbetrieb</h2>
+  <p>Aufladung des Cashback-Budgets</p>
+  <h2 style="padding:16px;background:#edf5ff">${money(entry.amount/100)}</h2>
+  <dl><dt>Anbieter</dt><dd>${esc(me().name)} · ${esc(entry.provider)}</dd>
+  <dt>In BuyMe gutgeschrieben am</dt><dd>${esc(new Date(entry.at).toLocaleString('de-DE',{timeZone:'Europe/Berlin'}))} Uhr (Berlin)</dd>
+  <dt>Stripe-Zahlungsreferenz</dt><dd>${esc(entry.reference)}</dd>
+  <dt>Zahlungsweg</dt><dd>Stripe Checkout · Testkarte · EUR</dd></dl>
+  <p>Testgeld. Keine echte Einzahlung. Keine Umsatzsteuerrechnung. BuyMe-Servicegebühren werden separat abgerechnet.</p>
+  <footer class="invoice-actions"><button class="btn primary" type="button">Drucken / als PDF speichern</button>
+  <button class="btn secondary" type="button">Schließen</button></footer>`;
+  document.body.append(dialog);
+  const [print,close]=dialog.querySelectorAll('button');
+  print.onclick=()=>window.print();close.onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();dialog.showModal();
+});
 function fundingPanel(p){
   if(!Auth.TEST_ACCOUNTS.some(a=>a.role==='provider'&&a.id===p.id))return '';
   const pending=JSON.parse(localStorage.getItem(fundingKey(p.id))||'null');
@@ -218,7 +254,7 @@ function fundingPanel(p){
     </form>
     <p role="status" id="funding-status"></p>
     <p>Das Budget deckt Cashback und Servicegebühr inklusive MwSt. Die Aufladung selbst löst keine zusätzliche BuyMe-Gebühr aus.</p>
-    ${history.length?'<h3>Bestätigte Stripe-Testaufladungen</h3>'+history.map(x=>`<p>${date(x.at)} · <strong>+${money(x.amount/100)}</strong> · ${esc(x.reference)}</p>`).join(''):''}
+    ${history.length?'<h3>Bestätigte Stripe-Testaufladungen</h3><ul class="invoice-list">'+history.map(x=>`<li><strong>${date(x.at)} · +${money(x.amount/100)}</strong><small>${esc(x.reference)}</small><div class="invoice-actions"><button type="button" class="btn secondary small" data-funding-receipt="${esc(x.reference)}">Beleg ansehen / drucken</button>${stripeReceiptLink(x)}</div></li>`).join('')+'</ul>':''}
     <h3>Cashback nach Anbieterbestätigung</h3>
     <p>Die hinterlegte Prüffrist beginnt mit der Bestätigung. Nach Fristende prüft die Administration den Abschluss und gibt die Prämie frei. Auszahlungen werden simuliert.</p>
     ${holds.map(d=>`<p><a href="#deal:${esc(d.id)}">${esc(d.id)}</a> · ${money(d.cashback)} · ${Number.isFinite(Date.parse(d.due))?(Date.parse(d.due)>Date.now()?'Gesperrt bis ':'Zur Prüfung seit ')+new Date(d.due).toLocaleString('de-DE'):'Frist fehlt'}</p>`).join('')||'<p>Keine bestätigten Deals in Prüfung.</p>'}
@@ -251,6 +287,7 @@ async function providerFunding(resume=false){
       latest.stripeFunding.unshift({provider,amount,reference:result.reference,at:new Date().toISOString()});
       saveState(latest);
     }
+    if(result.receiptUrl){try{sessionStorage.setItem('buyme-stripe-receipt:'+result.reference,result.receiptUrl);}catch{}}
     localStorage.removeItem(key);state=latest;render();toast('Stripe-Testguthaben bestätigt: '+money(amount/100));
   }catch(e){status.textContent=e.message;}finally{delete form.dataset.busy;}
 }
