@@ -3,7 +3,7 @@ import {fetchLiveCatalog,shippingDetails} from './live-catalog.js';
 import {esc,icon} from './ui.js';
 import {hasPreviewProviderAccess,previewProviderWorkflow} from './provider-access.js';
 
-import {euro as amount} from './cashback.js';
+import {cashbackFees,euro as amount} from './cashback.js';
 const countryName = {DE:'Deutschland',AT:'Österreich'};
 const layout = (title, body) => `<section class="live-buyer"><div class="page-heading"><div>
   <h1>${title}</h1><p>Privater Testbetrieb · keine echten Zahlungen</p></div>
@@ -15,6 +15,17 @@ const totals = (quote,confirmed = false) => `<dl class="purchase-totals"><div><d
   <div><dt>Versand</dt><dd>${quote.valid?amount(quote.shipping_cents):'–'}</dd></div>
   <div class="grand-total"><dt>Test-Gesamtbetrag</dt><dd>${quote.valid?amount(quote.total_cents):'–'}</dd></div>
   ${quote.valid&&cashbackTotal(quote)?`<div><dt>${confirmed?'Im BuyMe-Wallet gutgeschrieben':'Cashback nach Testbestellung (separate Gutschrift)'}</dt><dd>${amount(quote.cashback_cents)}</dd></div>`:''}</dl>`;
+function splitPreview(q){
+  const fee=cashbackFees(q.cashback_cents);
+  const seller=q.total_cents-fee.total;
+  if(q.items.length!==1||seller<=0||fee.gross<=0)return '<p>Für den Split-Test bitte eine einzelne Position mit ausreichendem Kaufpreis und Cashback wählen.</p>';
+  return `<details><summary>Stripe Connect · Aufteilung testen</summary>
+    <dl class="purchase-totals"><div><dt>Anbieter</dt><dd>${amount(seller)}</dd></div>
+    <div><dt>Mitglied</dt><dd>${amount(q.cashback_cents)}</dd></div>
+    <div><dt>BuyMe inkl. ${amount(fee.vat)} MwSt.</dt><dd>${amount(fee.gross)}</dd></div></dl>
+    <p>Zwei fiktive Empfängerkonten, vor Stripe-Kosten. Sofortige Testfreigabe. Die Wallet zeigt denselben Bonus. Keine Bankauszahlung.</p>
+    <form data-buyer-action="split"><button class="btn primary">Mit Split testen</button></form></details>`;
+}
 const cartRows = (quote, editable) => quote.items.map(line => {
   const unavailable = typeof line.price_cents !== 'number';
   return `<article class="panel live-offer">
@@ -156,7 +167,7 @@ export function createMarketBuyer({refresh, go, demo = false}) {
         if(!isOfferId(id)) throw Error('Testbestellung nicht verfügbar.');
         const order=await rpc('receipt',{id});
         if(!current())return;
-        root.innerHTML=layout('Testbestellung bestätigt',steps(3)+`<p>Bestellnummer: ${esc(order.id)}</p>
+        root.innerHTML=layout('Testbestellung bestätigt',steps(3)+`<p>Bestellnummer: ${esc(order.id)}</p>${sessionStorage.getItem('bmSplit:'+order.id)==='ok'?'<p>Beide Stripe-Testtransfers bestätigt. Der BuyMe-Anteil verbleibt auf der Plattform.</p>':''}
           <p>Die Bestellung und die zugehörigen Deals wurden gespeichert.</p><ul>${order.deal_ids.map((id,index)=> {
             const reward=order.items[index]?.cashback_total_cents;
             return `<li>Deal ${esc(id)}${reward>0?' · '+amount(reward)+' Cashback':''}</li>`;
@@ -173,7 +184,7 @@ export function createMarketBuyer({refresh, go, demo = false}) {
         if(request?.quote!==quote.quote)request={quote:quote.quote,id:crypto.randomUUID()};
         root.innerHTML=layout('Bestellung prüfen',steps(2)+`<p>Lieferland: ${countryName[country]}</p>
           <div class="live-buyer-grid">${cartRows(quote,false)}</div>${totals(quote)}
-          <section class="panel"><h2>Stripe Sandbox</h2>
+          <section class="panel"><h2>Stripe Sandbox</h2>${splitPreview(quote)}
           <p>Nur Testkarten verwenden. Nach der Rückkehr bitte die Zahlung prüfen, um den Testkauf und die Wallet-Gutschrift abzuschließen.</p>
           ${sessionStorage.getItem('bmStripe:'+user.id)?'<form data-buyer-action="verify"><button class="btn primary">Zahlung prüfen und Testkauf abschließen</button></form>':''}
           <form data-buyer-action="stripe"><button class="btn secondary">Neue Stripe-Testzahlung starten</button></form></section>
@@ -219,14 +230,14 @@ export function createMarketBuyer({refresh, go, demo = false}) {
       try {
         await ensureProfile();
         if(user?.id!==actor)return;
-        if(action==='stripe'||action==='verify'){
+        if(action==='split'||action==='stripe'||action==='verify'){
           const slot='bmStripe:'+actor;
           const session=action==='verify'?sessionStorage.getItem(slot):null;
           if(action==='verify'&&!session)throw Error('Keine Testzahlung gefunden.');
           const token=(await client.auth.getSession()).data.session?.access_token;
           const response=await fetch('/.netlify/functions/stripe-sandbox',{
             method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-            body:JSON.stringify({country,quote:request.quote,session})
+            body:JSON.stringify({country,quote:request.quote,session,split:action==='split'})
           });
           const result=await response.json();
           if(user?.id!==actor)return;
@@ -236,6 +247,7 @@ export function createMarketBuyer({refresh, go, demo = false}) {
             sessionStorage.setItem('bmStripeCountry',country);
             location.assign(result.url);
           }else if(result.order){
+            if(result.split)sessionStorage.setItem('bmSplit:'+result.order,'ok');
             sessionStorage.removeItem(slot);
             sessionStorage.removeItem('bmStripeCountry');
             cart=null;request=null;go('order/'+result.order);
