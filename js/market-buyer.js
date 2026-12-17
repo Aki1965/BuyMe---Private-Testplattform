@@ -32,7 +32,7 @@ const cartRows = (quote, editable) => quote.items.map(line => {
 }).join('');
 
 export function createMarketBuyer({refresh, go, demo = false}) {
-  let config,client,user,profileReady,loading=!demo,cart=null,country='DE',busy=false,request;
+  let config,client,user,profileReady,loading=!demo,cart=null,country=sessionStorage.getItem('bmStripeCountry')==='AT'?'AT':'DE',busy=false,request;
   let authGeneration=0;
   let providerAccess=false;
   const preview = () => config?.checkoutEnabled===true && !demo;
@@ -52,7 +52,7 @@ export function createMarketBuyer({refresh, go, demo = false}) {
     const generation=++authGeneration;
     const before=user?.id;
     if (!session) {
-      user=null; cart=null; request=null; profileReady=null;providerAccess=false;country='DE';
+      user=null; cart=null; request=null; profileReady=null;providerAccess=false;country=sessionStorage.getItem('bmStripeCountry')==='AT'?'AT':'DE';
     } else {
       const {data,error} = await client.auth.getUser(session.access_token);
       if (generation!==authGeneration) return;
@@ -173,7 +173,11 @@ export function createMarketBuyer({refresh, go, demo = false}) {
         if(request?.quote!==quote.quote)request={quote:quote.quote,id:crypto.randomUUID()};
         root.innerHTML=layout('Bestellung prüfen',steps(2)+`<p>Lieferland: ${countryName[country]}</p>
           <div class="live-buyer-grid">${cartRows(quote,false)}</div>${totals(quote)}
-          <form data-buyer-action="checkout"><button class="btn primary">Testbestellung abschließen</button></form>
+          <section class="panel"><h2>Stripe Sandbox</h2>
+          <p>Nur Testkarten verwenden. Nach der Rückkehr bitte die Zahlung prüfen, um den Testkauf und die Wallet-Gutschrift abzuschließen.</p>
+          ${sessionStorage.getItem('bmStripe:'+user.id)?'<form data-buyer-action="verify"><button class="btn primary">Zahlung prüfen und Testkauf abschließen</button></form>':''}
+          <form data-buyer-action="stripe"><button class="btn secondary">Neue Stripe-Testzahlung starten</button></form></section>
+          <form data-buyer-action="checkout"><button class="btn primary">Ohne Stripe simulieren</button></form>
           <p data-buyer-feedback role="alert"></p><a href="#cart">Warenkorb bearbeiten</a>`);
         return;
       }
@@ -215,6 +219,29 @@ export function createMarketBuyer({refresh, go, demo = false}) {
       try {
         await ensureProfile();
         if(user?.id!==actor)return;
+        if(action==='stripe'||action==='verify'){
+          const slot='bmStripe:'+actor;
+          const session=action==='verify'?sessionStorage.getItem(slot):null;
+          if(action==='verify'&&!session)throw Error('Keine Testzahlung gefunden.');
+          const token=(await client.auth.getSession()).data.session?.access_token;
+          const response=await fetch('/.netlify/functions/stripe-sandbox',{
+            method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+            body:JSON.stringify({country,quote:request.quote,session})
+          });
+          const result=await response.json();
+          if(user?.id!==actor)return;
+          if(!response.ok)throw Error(result.error||'Bitte erneut anmelden.');
+          if(result.url){
+            sessionStorage.setItem(slot,result.id);
+            sessionStorage.setItem('bmStripeCountry',country);
+            location.assign(result.url);
+          }else if(result.order){
+            sessionStorage.removeItem(slot);
+            sessionStorage.removeItem('bmStripeCountry');
+            cart=null;request=null;go('order/'+result.order);
+          }
+          return;
+        }
         if(action==='checkout'){
           const order=await rpc(action,{quote:request.quote,request_id:request.id});
           if(user?.id!==actor)return;
