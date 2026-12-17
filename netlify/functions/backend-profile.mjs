@@ -15,6 +15,8 @@ function reply(payload, status = 200, headers = {}) {
 
 export function createBackendProfileHandler(connect = createClient) {
   return async (request, context) => {
+    const primary = context?.deploy?.context === 'production' && new URL(request.url).origin === 'https://luxury-lebkuchen-4e9d94.netlify.app';
+    if (primary && request.method === 'GET') return reply({supabaseUrl,publishableKey,offerId,checkoutEnabled:true,stripeReady:/^(sk|rk)_test_/.test(process.env.BUYME_STRIPE_TEST_KEY||'')});
     if (context?.deploy?.context !== 'deploy-preview') return reply({code: 'preview_only'}, 404);
     if (request.method === 'GET') return reply({supabaseUrl, publishableKey, offerId, checkoutEnabled: true});
     if (request.method !== 'POST') return reply({code: 'method_not_allowed'}, 405, {Allow: 'GET, POST'});
