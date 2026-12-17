@@ -213,17 +213,26 @@ document.addEventListener('click',e=>{
   if(!button||route!=='budget'||role!=='provider')return;
   const entry=state.stripeFunding?.find(x=>x.provider===auth.id&&x.reference===button.dataset.fundingReceipt);
   if(!entry)return;
+  if(document.querySelector('dialog.bm-funding-document[open]'))return;
   const dialog=document.createElement('dialog');
+  dialog.setAttribute('aria-label','Einzahlungsbeleg');
   dialog.className='bm-funding-document';
   dialog.innerHTML=`<style>
     .bm-funding-document{width:min(640px,92vw);box-sizing:border-box;border:0;border-radius:16px;padding:clamp(18px,4vw,36px);color:#112e56;overflow-wrap:anywhere}
     .bm-funding-document::backdrop{background:#09244b99}
+    @media screen{
+      dialog.bm-funding-document{max-height:90dvh;overflow:auto;overscroll-behavior:contain;padding-top:0;background:white}
+      .bm-funding-document .receipt-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0;background:white}
+      .bm-funding-document .receipt-x{color:#112e56;background:#edf5ff;border:0;border-radius:50%;min-width:44px;height:44px;font-size:26px;cursor:pointer}
+      .bm-funding-document .receipt-actions{display:flex;flex-wrap:wrap;gap:10px}
+    }
+    @media print{.bm-funding-document button,.bm-funding-document .receipt-actions{display:none!important}}
     .bm-funding-document dl{margin:24px 0}.bm-funding-document dt{color:#486487;font-size:14px}
     .bm-funding-document dd{margin:4px 0 16px;font-weight:600}
     @media print{body>*:not(.bm-funding-document),.bm-funding-document footer{display:none!important}
       .bm-funding-document{position:static;width:100%;max-height:none;overflow:visible}
       .bm-funding-document::backdrop{background:white}}
-  </style><strong style="color:#1156bf">BuyMe · Stripe Sandbox</strong>
+  </style><form method="dialog" class="receipt-bar"><strong style="color:#1156bf">BuyMe · Stripe Sandbox</strong><button class="receipt-x" aria-label="Beleg schließen" type="submit" autofocus>×</button></form>
   <h2>Einzahlungsbeleg · Testbetrieb</h2>
   <p>Aufladung des Cashback-Budgets</p>
   <h2 style="padding:16px;background:#edf5ff">${money(entry.amount/100)}</h2>
@@ -232,12 +241,20 @@ document.addEventListener('click',e=>{
   <dt>Stripe-Zahlungsreferenz</dt><dd>${esc(entry.reference)}</dd>
   <dt>Zahlungsweg</dt><dd>Stripe Checkout · Testkarte · EUR</dd></dl>
   <p>Testgeld. Keine echte Einzahlung. Keine Umsatzsteuerrechnung. BuyMe-Servicegebühren werden separat abgerechnet.</p>
-  <footer class="invoice-actions"><button class="btn primary" type="button">Drucken / als PDF speichern</button>
-  <button class="btn secondary" type="button">Schließen</button></footer>`;
+  <form method="dialog" class="receipt-actions"><button data-receipt-print class="btn primary" type="button">Drucken / als PDF speichern</button>
+  <button class="btn secondary" type="submit">Schließen</button></form>`;
   document.body.append(dialog);
-  const [print,close]=dialog.querySelectorAll('button');
-  print.onclick=()=>window.print();close.onclick=()=>dialog.close();
-  dialog.onclose=()=>dialog.remove();dialog.showModal();
+  dialog.addEventListener('click',event=>{
+    event.stopPropagation();
+    if(event.target.closest('[data-receipt-print]'))return window.print();
+    if(event.target===dialog){
+      const r=dialog.getBoundingClientRect();
+      if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();
+    }
+  });
+  dialog.addEventListener('submit',event=>{event.preventDefault();event.stopPropagation();dialog.close();});
+  dialog.addEventListener('close',()=>{dialog.remove();button.focus({preventScroll:true});},{once:true});
+  dialog.showModal();
 });
 function fundingPanel(p){
   if(!Auth.TEST_ACCOUNTS.some(a=>a.role==='provider'&&a.id===p.id))return '';
@@ -437,3 +454,4 @@ installAttachmentInteractions(document,{
  save:saveState,
  changed:(result,kind)=>{state=result.state;syncAuth();modal=null;if(kind==='purchase-checkout'){checkoutFailed=result.failedPayment;checkoutDraft={...checkoutDraft,token:null};if(result.target)checkoutDraft={};}if(result.target){route=result.target;history.replaceState(null,'','#'+route);}render();},toast
 });
+
