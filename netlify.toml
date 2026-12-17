@@ -27,3 +27,10 @@
   for = "/*.html"
   [headers.values]
     Cache-Control = "no-cache"
+
+# Retire the separate Stripe Connect preview entry point.
+[[redirects]]
+  from = "https://deploy-preview-9--luxury-lebkuchen-4e9d94.netlify.app/*"
+  to = "https://luxury-lebkuchen-4e9d94.netlify.app/:splat"
+  status = 302
+  force = true
