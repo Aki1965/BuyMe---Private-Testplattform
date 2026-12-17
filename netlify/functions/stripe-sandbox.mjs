@@ -65,7 +65,7 @@ async function sendTestSplit(api,s,parts){
 
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export default async function handle(req,ctx){
-  if(ctx.deploy?.context!=='deploy-preview'||req.method!=='POST')return reply({},404);
+  if(ctx.deploy?.context!=='production'||new URL(req.url).origin!=='https://luxury-lebkuchen-4e9d94.netlify.app'||req.method!=='POST')return reply({},404);
   const key=process.env.BUYME_STRIPE_TEST_KEY;
   if(!/^(sk|rk)_test_/.test(key||''))return reply({error:'Stripe-Testschlüssel fehlt in Netlify.'},503);
   const origin=new URL(req.url).origin;
@@ -75,7 +75,7 @@ export default async function handle(req,ctx){
   try{
     const db=createClient(supabaseUrl,publishableKey,{global:{headers:{Authorization:authorization}},auth:{persistSession:false}});
     const {data:{user}}=await db.auth.getUser(authorization.slice(7));
-    if(!user)return reply({},401);
+    if(!user?.email_confirmed_at||user.is_anonymous)return reply({},401);
     const {country,quote,session,split}=await req.json();
     if(!['DE','AT'].includes(country))return reply({},400);
     const rpc=async(action,fields={})=>{
