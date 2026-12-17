@@ -116,7 +116,8 @@ export default async function handle(req,ctx){
           s.status!=='complete'||s.payment_status!=='paid'||!charge?.id||charge.livemode!==false||
           charge.status!=='succeeded'||charge.amount_captured!==amount||charge.amount_refunded!==0||charge.disputed)
           return reply({error:'Noch keine gültige Zahlung bestätigt. Kein Guthaben gebucht.'},409);
-        return reply({paid:true,provider,amount,reference:charge.id});
+        const receiptUrl=/^https:\/\/pay\.stripe\.com\/receipts\//.test(charge.receipt_url||'')?charge.receipt_url:null;
+        return reply({paid:true,provider,amount,reference:charge.id,receiptUrl});
       }
       const back=origin+'/index.html?demo=1&funding=';
       const body=new URLSearchParams({mode:'payment','payment_method_types[0]':'card',
