@@ -53,8 +53,8 @@ export async function mountLiveCatalog(root, force = false) {
   const {offers,failed} = await catalogue;
   if (!root.isConnected || offers===null) return;
   root.hidden = false;
-  root.innerHTML = `<h2>Freigegebene BuyMe-Testangebote</h2>
-    <p>Diese Angebote kommen aus Supabase. Bestellungen werden in dieser Vorschau simuliert.</p>
+  root.innerHTML = `<h2>BuyMe · Stripe Connect</h2>
+    <p>Wähle für den Aufteilungstest ein Angebot und lege es in den Warenkorb. Alle Zahlungen laufen mit Testgeld.</p>
     <a class="btn secondary" href="./backend-preview.html">Anbieterbereich &amp; Angebotsprüfung</a>
     <button class="btn secondary" type="button" data-live-refresh>Aktualisieren</button>
     <div class="live-catalog-grid"></div>`;
