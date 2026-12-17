@@ -10,7 +10,7 @@ import {participantDataExport} from './legal-model.js';
 import {printDemoInvoice,providerInvoicePanel} from './invoice-demo-ui.js';
 import {demoInvoices,simulateFeePayment} from './invoice-model.js';
 import {invoiceFilename,showInvoiceFile} from './invoice-files.js';
-import {cartCount,mergeGuestCart} from './commerce.js';
+import {cartSummary,checkout,cartCount,mergeGuestCart} from './commerce.js';
 import {productArt,purchaseOfferDetail,cartPage,checkoutPage,ordersPage,purchasePanel} from './commerce-ui.js';
 import {installCommerceInteractions} from './commerce-controller.js';
 import {categoryBrowser} from './category-browser.js';
@@ -68,7 +68,78 @@ function render(){syncAuth();
  renderModal();if(focus&&document.getElementById(focus)){const el=document.getElementById(focus);el.focus();if(typeof pos==='number'&&el.setSelectionRange)try{el.setSelectionRange(pos,pos);}catch{}}
 }
 
-function renderPage(){if(buyer.liveRoute(route,auth))return '<div data-live-buyer></div>';if(isLegalRoute(route))return legalPage(route,state,auth);if(['login','register','register-provider'].includes(route)){if(auth)return `<div class="panel auth-panel already-signed"><h1>Du bist angemeldet</h1><p>${esc(me()?.name||'Administration')}</p><a class="btn primary" href="${role==='admin'?'./admin.html':role==='provider'?'#dashboard':'#deals'}">Zu deinem Bereich</a><button class="btn secondary" data-action="logout">Abmelden</button></div>`;return authPage(route,loginEmail);}if(route==='test-access')return samplePicker();if(route==='how')return howPage();if(route==='security')return securityPage();if(route==='cart')return cartPage(state,cartOwner(),{member:role==='member',country:cartCountry});if(route==='checkout'){checkoutToken();return checkoutPage(state,auth.id,{draft:checkoutDraft,failure:checkoutFailed,country:cartCountry});}if(route==='orders'||route.startsWith('order:'))return ordersPage(state,role,auth.id,route.startsWith('order:')?route.slice(6):null);if(route==='market')return marketplace();if(route.startsWith('offer:'))return offerDetail(route.slice(6));if(route.startsWith('provider:'))return providerProfile(route.slice(9));if(route.startsWith('deal:'))return dealDetail(route.slice(5));if(route==='deals')return dealsPage();if(route==='messages')return messagesPage();if(route==='reviews')return reviewsPage();if(route==='profile')return profilePage();if(role==='provider'){if(route==='offers')return providerOffers();if(route==='offer-new'||route.startsWith('offer-edit:'))return offerForm(route.startsWith('offer-edit:')?route.slice(11):null);if(route==='budget')return budgetPage()+providerInvoicePanel(state,auth);return providerDashboard();}if(route==='wallet')return walletPage();return marketplace();}
+const sampleSlot='buyme-sample-checkout-v1';
+function sampleCheckout(html){
+  if(auth?.id!=='U-2108'||role!=='member'||!html.includes('purchase-checkout'))return html;
+  const pending=sessionStorage.getItem(sampleSlot);
+  const controls=`<section class="panel checkout-section"><h2>2. Mit Stripe bezahlen</h2>
+    <p>Nur Testgeld. Verwende eine Stripe-Testkarte. Dein Cashback bleibt bis zur Freigabe offen.</p>
+    <p>Für die Stripe-Testzahlung bitte keine Dateien anhängen.</p></section>
+    <details><summary class="btn secondary">Alternativ lokal simulieren</summary>`;
+  return html.replace('<section class="panel checkout-section"><h2>2. Zahlungsart im Test</h2>',controls+'<section class="panel checkout-section"><h2>Simulation</h2>')
+    .replace('<section class="panel checkout-section"><h2>3.','</details><section class="panel checkout-section"><h2>3.')
+    .replace('<button type="submit" class="btn primary full">',`<button type="button" class="btn primary full" data-action="stripe-local">${pending?'Stripe-Zahlung prüfen':'Mit Stripe bezahlen'}</button>
+      <button type="submit" class="btn text full" ${pending?'disabled':''}>`)
+    .replace(' · Testzahlung ausführen',' · Nur simulieren');
+}
+async function sampleRequest(payload){
+  const res=await fetch('/.netlify/functions/stripe-sandbox',{method:'POST',
+    headers:{'Content-Type':'application/json','X-BuyMe-Sample':'v1'},body:JSON.stringify(payload)});
+  const result=await res.json();
+  if(!res.ok)throw Error(result.error||'Stripe-Testzahlung konnte nicht geprüft werden.');
+  return result;
+}
+async function samplePay(button){
+  if(!button||button.disabled)return;
+  const form=button.form,box=form.querySelector('.form-error');
+  button.disabled=true;
+  const simulate=form.querySelector('[type=submit]');
+  simulate.disabled=true;
+  try{
+    const latest=loadState(),actor=Auth.currentAuth(latest);
+    if(actor?.id!=='U-2108'||actor.role!=='member')throw Error('Bitte mit Lena Berger anmelden.');
+    const saved=JSON.parse(sessionStorage.getItem(sampleSlot)||'null');
+    if(saved){
+      const confirmation=await sampleRequest(saved.payload);
+      if(!confirmation.paid||!confirmation.reference)throw Error('Bestätigung fehlt.');
+      const current=loadState();
+      if(Auth.currentAuth(current)?.id!==actor.id||!form.isConnected)throw Error('Bitte erneut als Lena Berger prüfen.');
+      const previous=current.orders.find(o=>o.token===saved.form.token&&o.userId===actor.id);
+      if(!previous&&cartSummary(current,actor.id,saved.form.country).quote!==saved.form.shippingQuote)
+        throw Error('Zahlung bestätigt, aber der Warenkorb hat sich geändert. Bitte ursprünglichen Warenkorb wiederherstellen und nicht erneut bezahlen.');
+      const order=previous||checkout(current,actor.id,saved.form);
+      order.stripeCharge=confirmation.reference;
+      saveState(current);state=current;sessionStorage.removeItem(sampleSlot);
+      checkoutDraft={};route='order:'+order.id;history.replaceState(null,'','?demo=1#'+route);render();
+      window.scrollTo(0,0);toast('Stripe-Testzahlung bestätigt. Bestellung gespeichert.');return;
+    }
+    if(!form.reportValidity())return;
+    if(Array.from(form.querySelectorAll('input[type=file]')).some(i=>i.files.length)||form.querySelector('[data-upload-picker] li'))
+      throw Error('Für Stripe bitte die Anhänge entfernen.');
+    const nonce=crypto.randomUUID();
+    const data={...Object.fromEntries([...new FormData(form)].filter(([,v])=>typeof v==='string')),token:nonce,method:'card',outcome:'success'};
+    const summary=cartSummary(latest,actor.id,data.country);
+    checkout(structuredClone(latest),actor.id,data);
+    const payload={nonce,country:data.country,total:summary.totalCents,reward:summary.cashbackCents,
+      items:summary.lines.map(({offerId,quantity,variant})=>({offerId,quantity,variant}))};
+    const result=await sampleRequest(payload);
+    if(!form.isConnected||Auth.currentAuth(loadState())?.id!==actor.id)return;
+    sessionStorage.setItem(sampleSlot,JSON.stringify({form:data,payload:{...payload,session:result.id}}));
+    location.assign(result.url);
+  }catch(e){box.textContent=e.message;box.focus();}
+  finally{button.disabled=false;simulate.disabled=!!sessionStorage.getItem(sampleSlot);}
+}
+function sampleReturn(){
+  if(route!=='checkout'||auth?.id!=='U-2108'||!params.has('sample'))return;
+  const saved=JSON.parse(sessionStorage.getItem(sampleSlot)||'null');
+  history.replaceState(null,'','?demo=1#checkout');
+  if(!saved)return;
+  cartCountry=saved.form.country;checkoutDraft=saved.form;
+  if(params.get('sample')==='cancel'){sessionStorage.removeItem(sampleSlot);render();toast('Abgebrochen. Der Warenkorb bleibt erhalten.');return;}
+  render();void samplePay(document.querySelector('[data-action="stripe-local"]'));
+}
+
+function renderPage(){if(buyer.liveRoute(route,auth))return '<div data-live-buyer></div>';if(isLegalRoute(route))return legalPage(route,state,auth);if(['login','register','register-provider'].includes(route)){if(auth)return `<div class="panel auth-panel already-signed"><h1>Du bist angemeldet</h1><p>${esc(me()?.name||'Administration')}</p><a class="btn primary" href="${role==='admin'?'./admin.html':role==='provider'?'#dashboard':'#deals'}">Zu deinem Bereich</a><button class="btn secondary" data-action="logout">Abmelden</button></div>`;return authPage(route,loginEmail);}if(route==='test-access')return samplePicker();if(route==='how')return howPage();if(route==='security')return securityPage();if(route==='cart')return cartPage(state,cartOwner(),{member:role==='member',country:cartCountry});if(route==='checkout'){checkoutToken();return sampleCheckout(checkoutPage(state,auth.id,{draft:checkoutDraft,failure:checkoutFailed,country:cartCountry}));}if(route==='orders'||route.startsWith('order:'))return ordersPage(state,role,auth.id,route.startsWith('order:')?route.slice(6):null);if(route==='market')return marketplace();if(route.startsWith('offer:'))return offerDetail(route.slice(6));if(route.startsWith('provider:'))return providerProfile(route.slice(9));if(route.startsWith('deal:'))return dealDetail(route.slice(5));if(route==='deals')return dealsPage();if(route==='messages')return messagesPage();if(route==='reviews')return reviewsPage();if(route==='profile')return profilePage();if(role==='provider'){if(route==='offers')return providerOffers();if(route==='offer-new'||route.startsWith('offer-edit:'))return offerForm(route.startsWith('offer-edit:')?route.slice(11):null);if(route==='budget')return budgetPage()+providerInvoicePanel(state,auth);return providerDashboard();}if(route==='wallet')return walletPage();return marketplace();}
 function offerCard(o){const p=state.providers.find(x=>x.id===o.providerId),available=M.offerAvailable(state,o)>=o.cashback+M.feeFor(o.cashback);return `<article data-bonus="${Number(o.cashback)*100}" class="offer-card ${o.purchase?'purchase-card':''}"><a href="#offer:${o.id}" class="offer-art art-${o.art}" aria-label="Angebot ansehen">${offerImage(o)|| (o.purchase?productArt(o):`<span class="art-orbit"></span>${icon(o.art)}<span class="art-label">${esc(categoryName(o.category))}</span>`)}<span class="art-cashback">${money(o.cashback)}<small>Cashback</small></span></a><div class="offer-card-body"><a href="#provider:${p.id}" class="provider-line"><span class="provider-initial">${initial(p.name)}</span>${userText(p.name)}${icon('shield')}</a><a href="#offer:${o.id}" class="offer-title">${userText(o.title)}</a><div class="offer-subcategory">${esc(classificationLabel(o))}</div><p>${userText(o.description)}</p><div class="offer-meta"><span>${o.purchase?money(o.purchase.unitCents/100):userText(o.price)}</span><span>${o.purchase?icon('cart')+'Kaufangebot':icon('pin')+userText(o.region)}</span></div><div class="offer-card-bottom"><span class="${available?'funds-ok':'text-amber'}">${icon(available?'check':'clock')}${available?'Prämienbudget gedeckt':'Budget ausgeschöpft'}</span><a href="#offer:${o.id}">${o.purchase?'Auswählen':'Details'} ${icon('arrow')}</a></div></div></article>`;}
 
 function subcategoryOptions(category,selected='',all=false){const values=subcategoriesFor(category);return opt('',all?'Alle Unterkategorien':values.length?'Bitte Unterkategorie wählen':'Keine Unterkategorien hinterlegt',selected)+values.map(v=>opt(v,v,selected)).join('');}
@@ -168,7 +239,7 @@ window.addEventListener('hashchange',()=>{route=location.hash.slice(1)||'market'
 window.addEventListener('storage',e=>{if(e.key===KEY||e.key===Auth.AUTH_SESSION_KEY){state=loadState();render();}});
 window.addEventListener('pageshow',e=>{if(e.persisted){state=loadState();render();}});
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&modal)closeModal();if(e.key==='Tab'&&modal){const els=[...$('.modal').querySelectorAll('button:not([disabled]),input,textarea,select,a[href]')].filter(el=>el.offsetParent!==null),first=els[0],last=els.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===$('.modal'))){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
-function clickHandler(e){const b=e.target.closest('button,a');if(!b||b.disabled)return;if(b.dataset.role){switchRole(b.dataset.role);return;}if(b.dataset.category!==undefined){filter.category=b.dataset.category;filter.subcategory='';render();$('#market-results')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(b.dataset.subcategory!==undefined){filter.subcategory=b.dataset.subcategory;render();$('#market-results')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(b.dataset.tab){dealTab=b.dataset.tab;render();return;}if(b.dataset.thread){selectedThread=b.dataset.thread;render();return;}if(b.dataset.messageMode){messageMode=b.dataset.messageMode;render();return;}if(b.dataset.providerScope){providerScope=b.dataset.providerScope;render();return;}const a=b.dataset.action,id=b.dataset.id;
+function clickHandler(e){const b=e.target.closest('button,a');if(!b||b.disabled)return;if(b.dataset.role){switchRole(b.dataset.role);return;}if(b.dataset.category!==undefined){filter.category=b.dataset.category;filter.subcategory='';render();$('#market-results')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(b.dataset.subcategory!==undefined){filter.subcategory=b.dataset.subcategory;render();$('#market-results')?.scrollIntoView({behavior:'smooth',block:'start'});return;}if(b.dataset.tab){dealTab=b.dataset.tab;render();return;}if(b.dataset.thread){selectedThread=b.dataset.thread;render();return;}if(b.dataset.messageMode){messageMode=b.dataset.messageMode;render();return;}if(b.dataset.providerScope){providerScope=b.dataset.providerScope;render();return;}const a=b.dataset.action,id=b.dataset.id;if(a==='stripe-local'){void samplePay(b);return;}
  if(a==='market-home'){e.preventDefault();returnToStart();return;}
  if(b.dataset.password){const input=document.getElementById(b.dataset.password);input.type=input.type==='password'?'text':'password';b.textContent=input.type==='password'?'Anzeigen':'Verbergen';b.setAttribute('aria-label',input.type==='password'?'Passwort anzeigen':'Passwort verbergen');return;}
  if(!a)return;
@@ -250,7 +321,7 @@ document.addEventListener('submit',async e=>{const f=e.target;if(!f.dataset.form
  }catch(err){const error=f.querySelector('.form-error');if(error){error.textContent=err.message;error.focus?.();}else toast(err.message);}
 });
 async function boot(){try{if(await Auth.initializeAuth(state))saveState(state);syncAuth();render();}catch(error){$('#app').innerHTML=`<main class="panel auth-panel"><h1>Anmeldung nicht verfügbar</h1><p>${esc(error.message)}</p><p>Deine bisherigen Testdaten bleiben erhalten.</p></main>`;}}
-void boot().then(()=>buyer.boot());
+void boot().then(()=>buyer.boot()).then(sampleReturn);
 
 function reviewsPage(){const rows=M.visibleReviews(state,role,me().id),received=rows.filter(r=>M.reviewTargetRole(r)===role),given=rows.filter(r=>M.reviewAuthorRole(r)===role);return heading('Meine Bewertungen','Deine Erfahrungen und die Bewertungen deiner Dealpartner an einem Ort.')+reviewEntry(state,role,me().id,{draft:drafts['review-entry']||{},saved:reviewSaved})+`<section class="review-center-section"><h2>Erhaltene Bewertungen</h2><div class="deal-review-grid">${received.map(r=>reviewCard(state,r)).join('')||'<p class="muted">Du hast noch keine Bewertungen erhalten.</p>'}</div></section><section class="review-center-section"><h2>Abgegebene Bewertungen</h2><div class="deal-review-grid">${given.map(r=>reviewCard(state,r)).join('')||'<p class="muted">Du hast noch keine Bewertungen abgegeben.</p>'}</div></section>`;}
 installReviewEntryInteractions(document,values=>{drafts['review-entry']=values;});

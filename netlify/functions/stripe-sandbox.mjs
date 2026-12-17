@@ -63,6 +63,34 @@ async function sendTestSplit(api,s,parts){
   }
 }
 
+import {upgradeCommerce} from '../../js/commerce-seed.js';
+import {buildShipments,shippingRates} from '../../js/shipping.js';
+
+// This isolated sandbox accepts only the built-in catalog. No account or Supabase access.
+function sampleQuote({items,country,nonce}){
+  if(!['DE','AT'].includes(country)||!Array.isArray(items)||!items.length||items.length>12||
+     !/^[a-f0-9-]{36}$/.test(nonce))throw Error();
+  const catalog=upgradeCommerce({providers:[],offers:[]}).offers;
+  const counts=new Map();
+  let total=0,reward=0;
+  const lines=items.map(({offerId,quantity,variant},key)=>{
+    const offer=catalog.find(o=>o.id===offerId);
+    const p=offer?.purchase;
+    if(!p||!p.variants.includes(variant)||!Number.isSafeInteger(quantity)||quantity<1)throw Error();
+    const count=(counts.get(offerId)||0)+quantity;
+    if(count>p.maxQty)throw Error();
+    counts.set(offerId,count);
+    const shippingCents=shippingRates(p)[country];
+    if(p.kind==='product'&&!Number.isSafeInteger(shippingCents))throw Error();
+    total+=quantity*p.unitCents;
+    reward+=quantity*Math.round(offer.cashback*100);
+    return {offer,key,provider:{name:offer.providerId},shippingCents,variant,quantity};
+  });
+  for(const shipment of buildShipments(lines,country))total+=shipment.amountCents;
+  const quote=JSON.stringify([nonce, country,lines.map(l=>[l.offer.id,l.quantity,l.variant])]);
+  return {quote,total_cents:total,cashback_cents:reward,items,valid:true};
+}
+
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export default async function handle(req,ctx){
   if(ctx.deploy?.context!=='production'||new URL(req.url).origin!=='https://luxury-lebkuchen-4e9d94.netlify.app'||req.method!=='POST')return reply({},404);
@@ -70,6 +98,36 @@ export default async function handle(req,ctx){
   if(!/^(sk|rk)_test_/.test(key||''))return reply({error:'Stripe-Testschlüssel fehlt in Netlify.'},503);
   const origin=new URL(req.url).origin;
   if(req.headers.get('origin')!==origin||!origin.startsWith('https://'))return reply({},403);
+  if(req.headers.get('x-buyme-sample')==='v1'){
+    try{
+      const data=await req.json();
+      const q=sampleQuote(data);
+      if(q.total_cents!==data.total||q.cashback_cents!==data.reward)return reply({error:'Preise oder Cashback haben sich geändert. Bitte Warenkorb prüfen.'},409);
+      const digest=createHash('sha256').update('buyme-demo-v1:'+q.quote+':'+q.total_cents+':'+q.cashback_cents).digest('hex');
+      const headers={Authorization:'Bearer '+key};
+      const url='https://api.stripe.com/v1/checkout/sessions';
+      if(data.session){
+        if(!/^cs_test_[a-zA-Z0-9]+$/.test(data.session))return reply({},400);
+        const res=await fetch(url+'/'+data.session+'?expand[]=payment_intent.latest_charge',{headers});
+        const s=await res.json(),charge=s.payment_intent?.latest_charge;
+        if(!res.ok||s.livemode!==false||s.metadata?.sample!==digest||s.client_reference_id!==data.nonce||
+          s.amount_total!==q.total_cents||s.currency!=='eur'||s.status!=='complete'||s.payment_status!=='paid'||
+          charge?.status!=='succeeded'||charge.amount_captured!==q.total_cents||charge.amount_refunded!==0||charge.disputed)
+          return reply({error:'Keine passende, abgeschlossene Stripe-Testzahlung gefunden.'},409);
+        return reply({paid:true,reference:charge.id});
+      }
+      const back=origin+'/index.html?demo=1&sample=';
+      const body=new URLSearchParams({mode:'payment','payment_method_types[0]':'card',
+        success_url:back+'paid#checkout',cancel_url:back+'cancel#checkout',
+        client_reference_id:data.nonce,'metadata[sample]':digest,'metadata[cashback_cents]':String(q.cashback_cents),
+        'line_items[0][price_data][currency]':'eur','line_items[0][price_data][unit_amount]':String(q.total_cents),
+        'line_items[0][price_data][product_data][name]':'BuyMe · Musterbestellung inkl. Versand','line_items[0][quantity]':'1'});
+      const res=await fetch(url,{method:'POST',headers:{...headers,'Idempotency-Key':'demo-'+digest},body});
+      const s=await res.json();
+      if(!res.ok||s.livemode!==false||!s.id.startsWith('cs_test_')||new URL(s.url).origin!=='https://checkout.stripe.com')throw Error();
+      return reply({url:s.url,id:s.id});
+    }catch{return reply({error:'Stripe-Testkasse nicht verfügbar. Bitte die ursprünglichen Kaufangebote verwenden.'},400);}
+  }
   const authorization=req.headers.get('authorization')||'';
   if(!authorization.startsWith('Bearer '))return reply({},401);
   try{
