@@ -21,6 +21,72 @@ state=loadState();
 function adminAuthorized(){const user=Auth.currentAuth(state);if(user?.role==='admin')return true;document.getElementById('app').innerHTML='';location.replace('./?next=admin#login');return false;}
 document.addEventListener('click',e=>{if(e.target.closest('[data-action="logout"]')){e.preventDefault();e.stopImmediatePropagation();Auth.clearAuth();location.href='./#login';return;}if(!adminAuthorized()){e.preventDefault();e.stopImmediatePropagation();}},true);
 document.addEventListener('submit',e=>{if(!adminAuthorized()){e.preventDefault();e.stopImmediatePropagation();}},true);
+const feeLabels={paid:'Eingegangen',open:'Offen',forecast:'Erwartet',check:'Prüfen'};
+let feeFilter='all',feeProvider='all';
+function feeRows(source){
+  const rows=[];
+  for(const d of source.deals){
+    const bill=d.demoServiceInvoice;
+    if(!bill&&(d.status==='cancelled'||d.purchase?.status==='refunded'||d.payment==='stopped'))continue;
+    const gross=bill?.totalCents??Math.round(d.fee*100);
+    if(!Number.isSafeInteger(gross)||gross<=0)continue;
+    const tax=d.feeBreakdown;
+    const known=Number.isSafeInteger(tax?.net)&&Number.isSafeInteger(tax?.vat)&&tax.net+tax.vat===gross;
+    const status=bill?'paid':!d.funded?'check':d.status==='completed'?'open':'forecast';
+    rows.push({d,status,gross,net:known?tax.net:null,vat:known?tax.vat:null,
+      stamp:bill?.date||(status==='forecast'&&d.status==='confirmed'?d.due:null),
+      ref:bill?.id||'',provider:d.provider||source.providers.find(p=>p.id===d.providerId)?.name||d.providerId});
+  }
+  return rows.sort((a,b)=>a.status.localeCompare(b.status)||String(b.stamp||'').localeCompare(String(a.stamp||'')));
+}
+const feeMoney=v=>v==null?'–':money(v/100);
+function feeSum(rows,status){return rows.reduce((sum,r)=>sum+(!status||r.status===status?r.gross:0),0);}
+function feeStrip(){
+  const rows=feeRows(state);
+  return `<section class="bm-income" aria-label="BuyMe-Servicegebühren">
+  <strong>Servicegebühren · Testbetrieb</strong>
+  ${['paid','open','forecast'].map(k=>`<div>${feeLabels[k]} <b>${feeMoney(feeSum(rows,k))}</b></div>`).join('')}
+  <button class="button white" data-nav="fees">Details ${icon('arrow')}</button></section>`;
+}
+const feeStyles=`<style>
+.bm-income{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:15px 18px;background:#113c74;color:white;border-radius:14px;margin:12px 0 20px;font-size:14px}
+.bm-income b{display:block;font-size:18px;margin-top:3px}.bm-income button{margin-left:auto}
+.bm-fee-controls{display:flex;flex-wrap:wrap;gap:12px;padding:16px;align-items:center}
+.bm-fee-controls select{max-width:100%;border:1px solid #cad7e6;background:white;padding:10px;border-radius:8px;color:#123963}
+.bm-fees{overflow:auto}.bm-fees table{width:100%;min-width:860px;border-collapse:collapse;table-layout:auto}
+.bm-fees td,.bm-fees th{text-align:left;padding:13px 12px;white-space:nowrap;border-bottom:1px solid #e2eaf3}
+.bm-fees small{display:block;color:#546782;margin-top:4px}.bm-fees .paid{color:#08734d}.bm-fees .open{color:#a34809}
+</style>`;
+function selectedFees(){
+  return feeRows(state).filter(r=>(feeProvider==='all'||r.d.providerId===feeProvider)&&(feeFilter==='all'||r.status===feeFilter));
+}
+function feePage(){
+  const rows=feeRows(state),shown=selectedFees();
+  const providers=new Map(rows.map(r=>[r.d.providerId,r.provider]));
+  return `<section class="stats">${Object.keys(feeLabels).map(k=>statCard(feeLabels[k],feeMoney(feeSum(rows,k)),rows.filter(r=>r.status===k).length+' Deals · gesamt',k==='paid'?'check':k==='check'?'alert':'clock')).join('')}</section>
+  <div class="finance-note">${icon('help')}<span>Alle Beträge in Euro. Eingegangen sind simulierte Gebührenzahlungen. Offen sind abgeschlossene, gedeckte Deals ohne Gebührenzahlung. Erwartete Gebühren hängen vom Abschluss ab. „Prüfen“ zeigt fehlende Budgetdeckung. Anbieteraufladungen und Kaufpreise zählen nicht als Gebühren.</span></div>
+  <section class="table-card"><div class="bm-fee-controls">
+  <select id="fee-state" aria-label="Gebührenstatus">${Object.entries({all:'Alle Status',...feeLabels}).map(([k,v])=>`<option value="${k}" ${k===feeFilter?'selected':''}>${v}</option>`).join('')}</select>
+  <select id="fee-provider" aria-label="Anbieter"><option value="all">Alle Anbieter</option>${[...providers].map(([id,name])=>`<option value="${esc(id)}" ${id===feeProvider?'selected':''}>${esc(name)}</option>`).join('')}</select>
+  <strong>${shown.length} Deals · ${feeMoney(feeSum(shown))} Gebühren in Auswahl</strong></div>
+  <div class="bm-fees"><table><thead><tr><th>Deal / Anbieter</th><th>Status</th><th>Cashback</th><th>Netto</th><th>MwSt.</th><th>Gebühr gesamt</th><th>Zahlung / Frist</th></tr></thead>
+  <tbody>${shown.map(r=>`<tr><td><button class="deal-link" data-open="${esc(r.d.id)}">${esc(r.d.id)}</button><small>${esc(r.provider)}</small></td>
+  <td><strong class="${r.status}">${feeLabels[r.status]}</strong><small>${esc(DL[r.d.status])}</small></td>
+  <td>${money(r.d.cashback)}</td><td>${feeMoney(r.net)}</td><td>${feeMoney(r.vat)}</td><td><strong>${feeMoney(r.gross)}</strong></td>
+  <td>${r.stamp?(r.status==='paid'?'Bezahlt ':'Fristende ')+date(r.stamp):'–'}<small>${esc(r.ref)}</small></td></tr>`).join('')||'<tr><td colspan="7">Keine passenden Servicegebühren.</td></tr>'}</tbody></table></div></section>
+  <p style="font-size:13px;line-height:1.55">Neue Deals berechnen 15 % vom Cashback zzgl. 19 % MwSt. auf die Gebühr. Bei älteren Deals ohne Steueraufteilung bleibt der gespeicherte Gesamtbetrag erhalten. Das Fristende ist kein zugesagter Zahlungstermin.</p>`;
+}
+function exportFees(){
+  const value=n=>n==null?'':(n/100).toFixed(2).replace('.',',');
+  const data=[['Deal','Anbieter','Status','Netto EUR','MwSt EUR','Gebühr EUR','Zahlungsdatum','Fristende','Beleg'],...selectedFees().map(r=>[r.d.id,r.provider,feeLabels[r.status],value(r.net),value(r.vat),value(r.gross),r.status==='paid'?r.stamp:'',r.status==='forecast'?r.stamp:'',r.ref])];
+  const csv=data.map(row=>row.map(v=>'"'+String(v??'').replace(/^([\s]*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(';')).join('\r\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));a.download='BuyMe_Servicegebuehren_Test.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+document.addEventListener('change',e=>{
+  if(page!=='fees'||!['fee-state','fee-provider'].includes(e.target.id))return;
+  if(e.target.id==='fee-state')feeFilter=e.target.value;else feeProvider=e.target.value;
+  render();
+});
 let page='deals',filters={q:'',dealStatus:'',paymentStatus:'',category:'',subcategory:'',scope:'all',sort:'newest'},pageNo=1,drawer=null,detailTab='overview',modal=null,ticketId='AN-108',inboxFilter='open',inboxSearch='',drafts={};
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',deal:'M7 3h10l4 4v14H3V3h4 M7 3v5h10V3 M7 13h10 M7 17h6',wallet:'M3 6h17v15H3z M3 6V3h14v3 M15 11h6v5h-6z',chat:'M21 11a8 8 0 0 1-8 8H8l-5 3V11a9 9 0 0 1 18 0z M7 10h10 M7 14h6',search:'m21 21-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',arrow:'M5 12h14 m-6-6 6 6-6 6',chevron:'m9 5 7 7-7 7',down:'m6 9 6 6 6-6',check:'m5 12 4 4L19 6',clock:'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',alert:'m12 3 10 18H2L12 3 M12 9v5 M12 17v1',close:'m6 6 12 12 M6 18 18 6',download:'M12 3v12 m-5-5 5 5 5-5 M4 16v5h16v-5',lock:'M6 10V7a6 6 0 0 1 12 0v3 M4 10h16v12H4z M12 14v4',help:'M9 8a3 3 0 0 1 6 0c0 3-3 2-3 5 M12 17h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',users:'M16 21v-3a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v3 M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M17 3a4 4 0 0 1 0 8 M18 15a4 4 0 0 1 4 4v2',building:'M4 22V3h12v19 M16 10h5v12 M8 7h4 M8 11h4 M8 15h4 M8 22v-3h4v3',refresh:'M20 7v5h-5 M4 17v-5h5 M5 7a8 8 0 0 1 13-2l2 2 M4 17l2 2a8 8 0 0 0 13-2',send:'m22 2-7 20-4-9-9-4L22 2z M11 13 22 2',external:'M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7',note:'M4 3h16v18H4z M8 8h8 M8 12h8 M8 16h5',euro:'M18 5a7 7 0 1 0 0 14 M3 10h11 M3 14h11',filter:'M3 5h18 M6 12h12 M10 19h4',back:'M19 12H5 m6-6-6 6 6 6'};
@@ -33,13 +99,13 @@ function toast(s){$('#toast').textContent=s;$('#toast').classList.add('show');cl
 function render(){if(!adminAuthorized())return;const active=document.activeElement,focusId=active?.id,pos=active?.selectionStart;const s=stats(state);$('#app').innerHTML=`
  <aside class="sidebar"><a class="brand" href="#deals" aria-label="BuyMe Admin Startseite"><img class="brand-logo" src="./assets/buyme-logo-light.svg" width="239" height="68" alt="BuyMe"></a><div class="brand-caption">ADMIN COCKPIT</div><a class="admin-home-link" href="./">← Zur BuyMe-Testplattform</a>
  <div class="workspace"><span class="workspace-icon">B</span><div><strong>BuyMe Plattform</strong><small>Administration</small></div>${icon('lock')}</div><div class="nav-label">ARBEITSBEREICH</div>
- <nav aria-label="Hauptnavigation">${[['deals','deal','Deals',s.total],['orders','deal','Bestellungen',(state.orders||[]).length],['payments','wallet','Zahlungen',state.deals.filter(d=>!['paid','stopped'].includes(d.payment)).length],['inbox','chat','Anfragen',s.open],['reviews','check','Bewertungen',state.reviews.length],['offers','grid','Angebote',state.offers.filter(o=>o.status==='pending').length],['people','users','Konten',state.members.length+state.providers.length],['legal','lock','Recht & Freigabe',(state.legalRequests||[]).length]].map(([p,i,t,n])=>`<button data-nav="${p}" aria-label="${t} (${n})" title="${t}" class="nav-item ${page===p?'active':''}" ${page===p?'aria-current="page"':''}>${icon(i)}<span>${t}</span><b>${n}</b></button>`).join('')}</nav>
+ <nav aria-label="Hauptnavigation">${[['deals','deal','Deals',s.total],['fees','wallet','Servicegebühren',feeRows(state).filter(r=>r.status==='open').length],['orders','deal','Bestellungen',(state.orders||[]).length],['payments','wallet','Zahlungen',state.deals.filter(d=>!['paid','stopped'].includes(d.payment)).length],['inbox','chat','Anfragen',s.open],['reviews','check','Bewertungen',state.reviews.length],['offers','grid','Angebote',state.offers.filter(o=>o.status==='pending').length],['people','users','Konten',state.members.length+state.providers.length],['legal','lock','Recht & Freigabe',(state.legalRequests||[]).length]].map(([p,i,t,n])=>`<button data-nav="${p}" aria-label="${t} (${n})" title="${t}" class="nav-item ${page===p?'active':''}" ${page===p?'aria-current="page"':''}>${icon(i)}<span>${t}</span><b>${n}</b></button>`).join('')}</nav>
  <div class="side-bottom"><div class="demo-card"><span class="live-dot"></span><strong>Dein privater Prototyp</strong><p>Beispieldaten. Sicher ausprobieren und Abläufe prüfen.</p><button data-action="info">So funktioniert’s ${icon('arrow')}</button></div><button class="help-link" data-action="info">${icon('help')} Hilfe & Demo-Info</button><div class="profile"><span class="avatar">EA</span><div><strong>Ejdat Akyol</strong><small>Plattformbetreiber</small></div><span class="profile-dot"></span></div></div></aside>
- <div class="shell"><header class="topbar"><div class="breadcrumb"><span>Arbeitsbereich</span>${icon('chevron')}<strong>${{legal:'Recht & Freigabe',orders:'Bestellungen',deals:'Deals',payments:'Zahlungen',inbox:'Anfragen',offers:'Angebote',people:'Konten',reviews:'Bewertungen'}[page]}</strong></div><div class="topbar-right"><span class="private-tag">${icon('lock')} Privat</span><span class="divider"></span><a class="admin-platform-link" href="./#market">Marktplatz</a><button class="text-button" data-action="logout">Abmelden</button><span class="avatar small">EA</span></div></header>
- <main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">BUYME ADMINISTRATION</div><h1>${{legal:'Recht & Freigabe',orders:'Käufe & Bestellungen',deals:'Dealübersicht',payments:'Zahlungen & Cashback',inbox:'Anfragen',offers:'Angebote & Freigaben',people:'Mitglieder & Anbieter',reviews:'Bewertungen & Streitfälle'}[page]}</h1><p>${{legal:'Rechtstexte, lokale Testmeldungen und offene Aufgaben für den Echtbetrieb.',orders:'Kaufzahlungen aller Anbieter prüfen und die zugehörigen Deals öffnen.',deals:'Alle Abschlüsse, Zahlungen und Rückfragen an einem Ort.',payments:'Vom Anbieterbudget bis zur Auszahlung an das Mitglied.',inbox:'Fragen klären. Vorgänge nachvollziehen. Gemeinsam weiterkommen.',offers:'Neue Angebote prüfen, freigeben und Bedingungen nachvollziehen.',people:'Demokonten und Anbieterstatus verwalten.',reviews:'Beide Bewertungen vergleichen, Dealgrundlage prüfen und Streitfälle intern dokumentieren.'}[page]}</p></div>${['orders','offers','people','reviews'].includes(page)?`<a class="button white" href="./">Plattform öffnen ${icon('arrow')}</a>`:page==='inbox'?`<div class="heading-note">${icon('chat')} <span><strong>${s.open} offene Anfragen</strong><small>Mit jedem Deal verknüpft</small></span></div>`:`<button class="button white" data-action="export">${icon('download')} CSV exportieren</button>`}</div>
+ <div class="shell"><header class="topbar"><div class="breadcrumb"><span>Arbeitsbereich</span>${icon('chevron')}<strong>${{fees:'Servicegebühren',legal:'Recht & Freigabe',orders:'Bestellungen',deals:'Deals',payments:'Zahlungen',inbox:'Anfragen',offers:'Angebote',people:'Konten',reviews:'Bewertungen'}[page]}</strong></div><div class="topbar-right"><span class="private-tag">${icon('lock')} Privat</span><span class="divider"></span><a class="admin-platform-link" href="./#market">Marktplatz</a><button class="text-button" data-action="logout">Abmelden</button><span class="avatar small">EA</span></div></header>
+ <main id="main" tabindex="-1"><div class="page-heading"><div><div class="eyebrow">BUYME ADMINISTRATION</div><h1>${{fees:'BuyMe-Servicegebühren',legal:'Recht & Freigabe',orders:'Käufe & Bestellungen',deals:'Dealübersicht',payments:'Zahlungen & Cashback',inbox:'Anfragen',offers:'Angebote & Freigaben',people:'Mitglieder & Anbieter',reviews:'Bewertungen & Streitfälle'}[page]}</h1><p>${{fees:'Zahlungseingänge und erwartete Gebühren aus den Deals dieses Browsers.',legal:'Rechtstexte, lokale Testmeldungen und offene Aufgaben für den Echtbetrieb.',orders:'Kaufzahlungen aller Anbieter prüfen und die zugehörigen Deals öffnen.',deals:'Alle Abschlüsse, Zahlungen und Rückfragen an einem Ort.',payments:'Vom Anbieterbudget bis zur Auszahlung an das Mitglied.',inbox:'Fragen klären. Vorgänge nachvollziehen. Gemeinsam weiterkommen.',offers:'Neue Angebote prüfen, freigeben und Bedingungen nachvollziehen.',people:'Demokonten und Anbieterstatus verwalten.',reviews:'Beide Bewertungen vergleichen, Dealgrundlage prüfen und Streitfälle intern dokumentieren.'}[page]}</p></div>${['orders','offers','people','reviews'].includes(page)?`<a class="button white" href="./">Plattform öffnen ${icon('arrow')}</a>`:page==='inbox'?`<div class="heading-note">${icon('chat')} <span><strong>${s.open} offene Anfragen</strong><small>Mit jedem Deal verknüpft</small></span></div>`:`<button class="button white" data-action="export">${icon('download')} CSV exportieren</button>`}</div>
  <div class="prototype-line">${icon('lock')} <span><strong>Privater Prototyp</strong> · Fiktive Beispieldaten. Antworten und Statusänderungen werden nur in diesem Browser gespeichert.</span><button data-action="info">Details</button></div>
  ${!storageOK?'<div class="storage-error" role="alert">Der Browserspeicher ist nicht verfügbar. Änderungen bleiben nur bis zum Neuladen erhalten.</div>':''}
- ${page==='legal'?legalAdminPage(state,Auth.currentAuth(state)):page==='orders'?ordersPage(state,'admin','ADMIN-1',null,adminOrderFilters):page==='reviews'?adminReviewsPage(state,adminReviewFilters):page==='offers'?offerModerationPage():page==='people'?peoplePage():page==='inbox'?inboxPage():page==='payments'?paymentsPage():dealsPage()}
+ ${feeStyles}${['deals','payments'].includes(page)?feeStrip():''}${page==='fees'?feePage():page==='legal'?legalAdminPage(state,Auth.currentAuth(state)):page==='orders'?ordersPage(state,'admin','ADMIN-1',null,adminOrderFilters):page==='reviews'?adminReviewsPage(state,adminReviewFilters):page==='offers'?offerModerationPage():page==='people'?peoplePage():page==='inbox'?inboxPage():page==='payments'?paymentsPage():dealsPage()}
  <footer><span>BuyMe · Geld statt Punkte.</span><span>${storageOK?'Lokal gespeichert':'Speichern eingeschränkt'} <i class="save-dot"></i></span></footer>${legalFooter()}</main></div>`;
  renderOverlay();
  if(focusId&&document.getElementById(focusId)){const el=document.getElementById(focusId);el.focus();if(typeof pos==='number'&&el.setSelectionRange)try{el.setSelectionRange(pos,pos);}catch{}}
@@ -83,7 +149,7 @@ if(b.dataset.detailTab){detailTab=b.dataset.detailTab;renderOverlay();$('.drawer
 if(b.dataset.ticket){ticketId=b.dataset.ticket;render();return;}
 if(b.dataset.inboxFilter){inboxFilter=b.dataset.inboxFilter;render();return;}
 if(b.dataset.resolve){const t=state.tickets.find(x=>x.id===b.dataset.resolve);setTicketStatus(state,t.id,t.status==='open'?'resolved':'open');save();render();toast(t.status==='resolved'?'Anfrage als erledigt markiert.':'Anfrage wieder geöffnet.');return;}
-const action=b.dataset.action;if(action==='info')openModal('info');if(action==='reset')openModal('reset');if(action==='close-modal')closeModal();if(action==='close-drawer')closeDrawer();if(action==='status')openModal('status');if(action==='release')openModal('release');if(action==='clear'){filters={q:'',dealStatus:'',paymentStatus:'',category:'',subcategory:'',scope:'all',sort:'newest'};pageNo=1;render();}if(action==='attention'){filters.scope='attention';pageNo=1;render();$('.table-card')?.scrollIntoView({behavior:'smooth',block:'start'});}if(action==='export')exportCSV();if(action==='confirm-release'){try{releasePayment(state,drawer);save();modal=null;render();toast('Freigabe simuliert. Kein echter Zahlungsauftrag.');}catch(err){toast(err.message);}}if(action==='confirm-reset'){state=createSeed();drafts={};save();modal=null;drawer=null;accountDrawer=null;accountReturn=null;document.body.classList.remove('no-scroll');render();toast('Die ursprünglichen Beispieldaten sind wiederhergestellt.');}
+const action=b.dataset.action;if(action==='info')openModal('info');if(action==='reset')openModal('reset');if(action==='close-modal')closeModal();if(action==='close-drawer')closeDrawer();if(action==='status')openModal('status');if(action==='release')openModal('release');if(action==='clear'){filters={q:'',dealStatus:'',paymentStatus:'',category:'',subcategory:'',scope:'all',sort:'newest'};pageNo=1;render();}if(action==='attention'){filters.scope='attention';pageNo=1;render();$('.table-card')?.scrollIntoView({behavior:'smooth',block:'start'});}if(action==='export'){if(page==='fees')exportFees();else exportCSV();}if(action==='confirm-release'){try{releasePayment(state,drawer);save();modal=null;render();toast('Freigabe simuliert. Kein echter Zahlungsauftrag.');}catch(err){toast(err.message);}}if(action==='confirm-reset'){state=createSeed();drafts={};save();modal=null;drawer=null;accountDrawer=null;accountReturn=null;document.body.classList.remove('no-scroll');render();toast('Die ursprünglichen Beispieldaten sind wiederhergestellt.');}
 });
 document.addEventListener('click',e=>{if(e.target.matches('.backdrop'))closeDrawer();if(e.target.matches('.modal-backdrop'))closeModal();});
 document.addEventListener('input',e=>{if(e.target.id==='deal-search'){filters.q=e.target.value;pageNo=1;render();}if(e.target.id==='inbox-search'){inboxSearch=e.target.value;render();}if(e.target.name==='message'){const id=e.target.closest('form').dataset.reply;drafts[id]=e.target.value;}});
